@@ -1,0 +1,40 @@
+# Aurelia Real Estate – Frontend (React + TypeScript + Vite)
+
+```
+npm install
+npm run dev          # development
+npm run build        # production build -> dist/
+npm run build:check  # type-check + build
+npm run test         # unit tests (vitest)
+```
+
+`dist/` is already built. It uses HashRouter and relative paths, so it works on any static host or sub-folder.
+
+## Structure
+```
+src/
+  api/          client.ts (fetch wrapper), enquiries.ts (all form submits), listings.ts, projects.ts, api.ts (barrel)
+  assets/images all images (resolved by lib/assets.ts -> A('p1.jpg'))
+  components/
+    home/       Hero, Stats, Services, ParallaxBand, ProjectsRail, FeaturedListings, WhyChooseUs, DevelopersMarquee, Journey, ContactCTA
+    layout/     Header, Footer, InnerPageBanner
+    ui/         Reveal, Count, Seg, SectionHead, Breadcrumbs, Lightbox
+    (shared)    ProjectCard, ListingCard, EnquiryForm, FloorPlan, MortgageCalculator, Gallery, ContactInfo, CtaBanner, FloatingButtons, ScrollToTop, DeveloperLogo
+  contexts/     SavedContext (saved properties, localStorage)
+  data/         ALL content, one file per topic: projects, listings, developers, services, stats, team, careers, articles,
+                journey, management, about, invest, privacy, forms, navigation, site (phones/offices/WhatsApp), locations, amenities, paymentPlans
+  hooks/        use-mobile, useScrollProgress, useScrolled, useInView, useSlideshow
+  layouts/      MainLayout (header + floating buttons + footer)
+  lib/          assets, constants, format, listingFilters, mortgage, utils
+  pages/        Index, Projects, ProjectDetail, Properties, PropertyDetail, PropertyManagement, About, Team, ListProperty,
+                Careers, Contact, PrivacyPolicy, Developers, Invest, Insights, Saved, NotFound
+  test/         vitest tests
+  App.tsx  App.css  index.css  main.tsx
+```
+
+## Backend
+Set `VITE_API_URL` (see `.env.example`). Forms POST to `{VITE_API_URL}/enquiries` and the footer newsletter to `/subscribe`.
+With no URL set, forms simulate success.
+
+## Editing content
+Change text, prices, projects, phone numbers and WhatsApp in `src/data/*`. Put new images in `src/assets/images/`.

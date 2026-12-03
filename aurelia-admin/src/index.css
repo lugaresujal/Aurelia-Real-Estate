@@ -1,0 +1,30 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+html, body, #root { height: 100%; }
+body {
+  @apply font-sans text-slate-800 antialiased transition-colors duration-200;
+  background-color: #F8F9FD;
+  background-image: 
+    radial-gradient(1200px 480px at 85% -120px, rgba(99, 102, 241, 0.08), transparent 70%),
+    radial-gradient(800px 400px at 15% 100px, rgba(184, 144, 58, 0.05), transparent 60%);
+  background-repeat: no-repeat;
+}
+
+html.dark body {
+  @apply text-slate-100;
+  background-color: #0B0F19;
+  background-image: 
+    radial-gradient(1200px 480px at 85% -120px, rgba(99, 102, 241, 0.15), transparent 70%),
+    radial-gradient(800px 400px at 15% 100px, rgba(139, 92, 246, 0.08), transparent 60%);
+}
+
+:focus-visible { outline: 2px solid #6366F1; outline-offset: 2px; }
+.scroll-thin::-webkit-scrollbar { height: 6px; width: 6px; }
+.scroll-thin::-webkit-scrollbar-thumb { background: #CBD5E1; border-radius: 8px; }
+html.dark .scroll-thin::-webkit-scrollbar-thumb { background: #334155; }
+
+.rise { animation: rise .45s cubic-bezier(.2,.7,.2,1) both; }
+@keyframes rise { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
