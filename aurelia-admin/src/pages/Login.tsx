@@ -10,12 +10,21 @@ export default function Login() {
   const [pw, setPw] = useState("");
   const [show, setShow] = useState(false);
   const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
   if (session()) return <Navigate to="/" replace />;
 
-  const submit = (e: FormEvent) => {
+  const submit = async (e: FormEvent) => {
     e.preventDefault();
-    if (login(email, pw)) nav("/");
-    else setErr("Email or password is incorrect.");
+    if (busy) return;
+    setBusy(true);
+    setErr("");
+    try {
+      const ok = await login(email, pw);
+      if (ok) nav("/");
+      else setErr("Email or password is incorrect.");
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
@@ -46,7 +55,9 @@ export default function Login() {
             </div>
           </label>
           {err && <p className="mt-3 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{err}</p>}
-          <Button type="submit" className="mt-6 w-full">Sign in</Button>
+          <Button type="submit" className="mt-6 w-full" disabled={busy}>
+            {busy ? "Signing in…" : "Sign in"}
+          </Button>
           <p className="mt-4 text-xs text-ink/50">Demo login: {ADMIN.email} / {ADMIN.password}</p>
         </form>
       </div>

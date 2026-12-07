@@ -1,44 +1,111 @@
-import { SEED } from "../data/seed";
-import { uid } from "../lib/utils";
+import { API_BASE, getToken } from "./auth";
 
 export type Row = { id: string; [k: string]: any };
-const k = (key: string) => `aurelia_${key}`;
-const SEED_VERSION = "3";
-const KEEP = ["aurelia_admin_session", "aurelia_lang", "aurelia_market", "aurelia_seed_v"];
-const mine = () => Object.keys(localStorage).filter((x) => x.startsWith("aurelia_") && !KEEP.includes(x));
 
-// New starter data version → clear old demo data once
-if (localStorage.getItem("aurelia_seed_v") !== SEED_VERSION) {
-  mine().forEach((x) => localStorage.removeItem(x));
-  localStorage.setItem("aurelia_seed_v", SEED_VERSION);
-}
+// In-memory runtime cache synced from MongoDB APIs (never used as primary persistence).
+const MEM_LISTS = new Map<string, Row[]>();
+let MEM_ACTIVITIES: Row[] = [];
 
 const changed = () => window.dispatchEvent(new Event("aurelia-data"));
-const save = (key: string, rows: Row[]) => { localStorage.setItem(k(key), JSON.stringify(rows)); changed(); };
+
+// Purge any legacy browser localStorage CMS seed data from prior versions cleanly.
+const LEGACY_KEYS = [
+  "aurelia_banners",
+  "aurelia_projects",
+  "aurelia_properties",
+  "aurelia_enquiries",
+  "aurelia_siteVisits",
+  "aurelia_clients",
+  "aurelia_team",
+  "aurelia_services",
+  "aurelia_stats",
+  "aurelia_offices",
+  "aurelia_socials",
+  "aurelia_seo",
+  "aurelia_testimonials",
+  "aurelia_blog",
+  "aurelia_faqs",
+  "aurelia_tasks",
+  "aurelia_subscribers",
+  "aurelia_media",
+  "aurelia_adminUsers",
+  "aurelia_activityLog",
+  "aurelia_seed_v",
+];
+try {
+  LEGACY_KEYS.forEach((key) => localStorage.removeItem(key));
+} catch {
+  /* ignore */
+}
+
+export function cacheList(key: string, rows?: Row[]): Row[] {
+  if (rows !== undefined) {
+    MEM_LISTS.set(key, rows);
+    changed();
+    return rows;
+  }
+  return MEM_LISTS.get(key) ?? [];
+}
 
 export function list(key: string): Row[] {
-  const raw = localStorage.getItem(k(key));
-  if (raw) { try { return JSON.parse(raw); } catch { /* fall through */ } }
-  const seeded = (SEED.lists[key] ?? []).map((r) => ({ ...r }));
-  localStorage.setItem(k(key), JSON.stringify(seeded));
-  return seeded;
+  return MEM_LISTS.get(key) ?? [];
 }
-// Rows that belong to a market ("Both" and rows without a city show in every market)
-export const inMarket = (rows: Row[], market: string) => rows.filter((r) => !r.city || r.city === market || r.city === "Both");
 
-export const create = (key: string, data: Omit<Row, "id">) => {
-  const row = { ...data, id: uid(), createdAt: new Date().toISOString() } as Row;
-  save(key, [row, ...list(key)]);
-  return row;
+export function inMarket(rows: Row[], market: string): Row[] {
+  return rows.filter((r) => {
+    const m = r.city ?? r.market;
+    return !m || m === market || m === "Both";
+  });
+}
+
+export function cacheActivities(): Row[] {
+  return MEM_ACTIVITIES;
+}
+
+export function setCachedActivities(rows: Row[]): void {
+  MEM_ACTIVITIES = rows;
+  changed();
+}
+
+export function listActivities(): Row[] {
+  return MEM_ACTIVITIES;
+}
+
+export function logActivity(
+  action: "created" | "updated" | "deleted" | "duplicated" | "toggled" | "reset" | "login",
+  target: string,
+  type: string
+): void {
+  const token = getToken();
+  if (!token) return;
+  fetch(`${API_BASE}/activities`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ action, target, type }),
+  })
+    .then((r) => r.json())
+    .then((res) => {
+      if (res?.row) {
+        MEM_ACTIVITIES = [res.row, ...MEM_ACTIVITIES].slice(0, 150);
+        changed();
+      }
+    })
+    .catch(() => {});
+}
+
+export const resetAll = () => {
+  MEM_LISTS.clear();
+  MEM_ACTIVITIES = [];
+  changed();
 };
-export const update = (key: string, id: string, data: Partial<Row>) =>
-  save(key, list(key).map((r) => (r.id === id ? { ...r, ...data } : r)));
-export const remove = (key: string, id: string) => save(key, list(key).filter((r) => r.id !== id));
-export const removeMany = (key: string, ids: string[]) => save(key, list(key).filter((r) => !ids.includes(r.id)));
 
-export const resetAll = () => { mine().forEach((x) => localStorage.removeItem(x)); changed(); };
 export const exportAll = () => {
-  const out: Record<string, string | null> = {};
-  mine().forEach((x) => (out[x] = localStorage.getItem(x)));
+  const out: Record<string, Row[]> = {};
+  MEM_LISTS.forEach((v, k) => {
+    out[k] = v;
+  });
   return JSON.stringify(out, null, 2);
 };

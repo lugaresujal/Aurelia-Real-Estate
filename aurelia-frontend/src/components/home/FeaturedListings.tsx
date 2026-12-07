@@ -1,11 +1,11 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowRight } from 'lucide-react';
-import { getListings } from '@/api/api';
 import { ListingCard } from '@/components/ListingCard';
 import { Reveal } from '@/components/ui/Reveal';
 import { SectionHead } from '@/components/ui/SectionHead';
 import { useLocationContext } from '@/contexts/LocationContext';
+import { useSiteContent } from '@/contexts/SiteContentContext';
 
 const onMove = (e: React.MouseEvent<HTMLDivElement>) => {
   const el = e.currentTarget;
@@ -107,6 +107,7 @@ const STYLES = `
 
 export default function FeaturedListings() {
   const { market, isPune } = useLocationContext();
+  const { getListings } = useSiteContent();
   const marketListings = getListings(market).slice(0, 8);
 
   return (

@@ -2,8 +2,8 @@ import React from 'react';
 import { ArrowRight } from 'lucide-react';
 import InnerPageBanner from '@/components/layout/InnerPageBanner';
 import { Reveal } from '@/components/ui/Reveal';
-import { getArticles } from '@/data/articles';
 import { useLocationContext } from '@/contexts/LocationContext';
+import { useSiteContent } from '@/contexts/SiteContentContext';
 
 const CSS = `
 .in-sec{position:relative}
@@ -70,6 +70,7 @@ const CSS = `
 
 export default function Insights() {
   const { market, isPune } = useLocationContext();
+  const { getArticles } = useSiteContent();
   const currentArticles = getArticles(market);
 
   return (

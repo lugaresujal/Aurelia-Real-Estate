@@ -1,10 +1,11 @@
 import React from 'react';
-import { getStats } from '@/data/stats';
 import { Count } from '@/components/ui/Count';
 import { useLocationContext } from '@/contexts/LocationContext';
+import { useSiteContent } from '@/contexts/SiteContentContext';
 
 export default function StatsSection() {
   const { market } = useLocationContext();
+  const { getStats } = useSiteContent();
   const activeStats = getStats(market);
 
   return (

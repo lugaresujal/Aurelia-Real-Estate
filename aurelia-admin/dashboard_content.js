@@ -14,4 +14,12 @@ export const CONTENT_MAP = [
   { website: "Page titles & meta (SEO)",        cms: "/seo",           file: "src/pages/SeoPages.tsx" },
   { website: "Contact form submissions",        cms: "/enquiries",     file: "src/pages/Enquiries.tsx" },
   { website: "Team section",                    cms: "/team",          file: "src/pages/Team.tsx" },
+  { website: "Footer newsletter subscribers",   cms: "/subscribers",   file: "src/pages/Subscribers.tsx" },
+  { website: "Image assets across the site",    cms: "/media",         file: "src/pages/MediaLibrary.tsx" },
+  { website: "Market stats (India / Dubai)",    cms: "/locations",     file: "src/pages/Locations.tsx" },
+  { website: "Leads & customers (from enquiries)", cms: "/clients",    file: "src/pages/Clients.tsx" },
+  { website: "Site visit requests",             cms: "/site-visits",   file: "src/pages/SiteVisits.tsx" },
+  { website: "Console user accounts & roles",   cms: "/users",         file: "src/pages/AdminUsers.tsx" },
+  { website: "Outbound email delivery record",  cms: "/email-logs",    file: "src/pages/EmailLogs.tsx" },
+  { website: "Home page content hub",           cms: "/content",       file: "src/pages/PagesContent.tsx" },
 ];

@@ -9,88 +9,141 @@ import {
   CalendarCheck,
   Users,
   UserSquare2,
-  Briefcase,
-  Quote,
-  Newspaper,
-  HelpCircle,
-  BarChart3,
-  MapPin,
-  Share2,
-  Search,
   Settings,
   LogOut,
   X,
   Sparkles,
+  Image,
+  FileText,
+  UserCog,
+  ScrollText,
+  Map,
+  Mail,
 } from "lucide-react";
 import Topbar from "../components/Topbar";
-import { logout, session } from "../api/auth";
+import { canManageUsers, logout, session } from "../api/auth";
 import { cn } from "../lib/utils";
+
+// ---- Sidebar colour presets ------------------------------------------------
+// Change ACTIVE_THEME below to re-colour the whole sidebar in one go.
+const THEMES = {
+  navy: {
+    bg: "bg-gradient-to-b from-[#0B1220] via-[#101A33] to-[#070B16]",
+    solidText: "text-[#0B1220]",
+    dotRing: "ring-[#0B1220]",
+    glow: "bg-indigo-500/15",
+    glow2: "bg-sky-500/10",
+  },
+  plum: {
+    bg: "bg-gradient-to-b from-[#1A1026] via-[#241238] to-[#100818]",
+    solidText: "text-[#1A1026]",
+    dotRing: "ring-[#1A1026]",
+    glow: "bg-fuchsia-500/15",
+    glow2: "bg-purple-500/10",
+  },
+  charcoal: {
+    bg: "bg-gradient-to-b from-[#16181D] via-[#1D2027] to-[#0E1013]",
+    solidText: "text-[#16181D]",
+    dotRing: "ring-[#16181D]",
+    glow: "bg-slate-400/10",
+    glow2: "bg-gold/10",
+  },
+  forest: {
+    bg: "bg-gradient-to-b from-[#0C1A14] via-[#10261C] to-[#07110C]",
+    solidText: "text-[#0C1A14]",
+    dotRing: "ring-[#0C1A14]",
+    glow: "bg-emerald-500/15",
+    glow2: "bg-teal-500/10",
+  },
+};
+const ACTIVE_THEME: keyof typeof THEMES = "navy";
+const T = THEMES[ACTIVE_THEME];
 
 const groups = [
   {
-    title: "Overview",
+    title: "Main",
     items: [{ to: "/", label: "Dashboard", icon: LayoutDashboard }],
   },
   {
-    title: "Inventory",
+    title: "Property Management",
     items: [
-      { to: "/projects", label: "Projects", icon: Building2 },
       { to: "/properties", label: "Properties", icon: Home },
+      { to: "/projects", label: "Projects", icon: Building2 },
+      { to: "/locations", label: "Locations & Markets", icon: Map },
     ],
   },
   {
-    title: "Sales CRM",
+    title: "Customer Management",
     items: [
-      { to: "/enquiries", label: "Enquiries & Leads", icon: Inbox },
-      { to: "/site-visits", label: "Site Visits", icon: CalendarCheck },
-      { to: "/clients", label: "Clients", icon: Users },
-      { to: "/team", label: "Team", icon: UserSquare2 },
+      { to: "/enquiries", label: "Enquiries", icon: Inbox },
+      { to: "/clients", label: "Leads & Customers", icon: Users },
+      { to: "/site-visits", label: "Site Visit Requests", icon: CalendarCheck },
+      { to: "/subscribers", label: "Newsletter Subscribers", icon: Mail },
     ],
   },
   {
-    title: "Website Content",
+    title: "Website Management",
     items: [
-      { to: "/banners", label: "Hero Banners", icon: Images },
-      { to: "/services", label: "What We Do", icon: Briefcase },
-      { to: "/stats", label: "Stats Strip", icon: BarChart3 },
-      { to: "/offices", label: "Offices & Contact", icon: MapPin },
-      { to: "/social", label: "Social Links", icon: Share2 },
-      { to: "/seo", label: "SEO Settings", icon: Search },
-      { to: "/testimonials", label: "Testimonials", icon: Quote },
-      { to: "/blog", label: "Blog & News", icon: Newspaper },
-      { to: "/faqs", label: "FAQs", icon: HelpCircle },
+      { to: "/media", label: "Media Library", icon: Image },
+      { to: "/banners", label: "Homepage & Banners", icon: Images },
+      { to: "/content", label: "Pages & Content", icon: FileText },
+      { to: "/team", label: "Team & Partners", icon: UserSquare2 },
     ],
   },
   {
     title: "System",
-    items: [{ to: "/settings", label: "Settings", icon: Settings }],
+    items: [
+      { to: "/email-logs", label: "Email Logs", icon: ScrollText },
+      ...(canManageUsers() ? [{ to: "/users", label: "Admin Users & Roles", icon: UserCog }] : []),
+      { to: "/settings", label: "Settings", icon: Settings },
+      { to: "/__logout", label: "Logout", icon: LogOut },
+    ],
   },
 ];
 
 export default function AdminLayout() {
   const [open, setOpen] = useState(false);
   const nav = useNavigate();
-  if (!session()) return <Navigate to="/login" replace />;
+  const s = session();
+  if (!s) return <Navigate to="/login" replace />;
+
+  const handleNav = (to: string, e: React.MouseEvent) => {
+    if (to === "/__logout") {
+      e.preventDefault();
+      logout();
+      nav("/login");
+      return;
+    }
+    setOpen(false);
+  };
 
   const Side = (
-    <div className="flex h-full flex-col bg-[#0F172A] text-slate-300 border-r border-slate-800">
+    <div className={cn("relative flex h-full flex-col overflow-hidden border-r border-white/5 text-white/80", T.bg)}>
+      {/* decorative glows */}
+      <span className={cn("pointer-events-none absolute -left-20 -top-20 h-56 w-56 rounded-full blur-3xl", T.glow)} />
+      <span className={cn("pointer-events-none absolute -bottom-24 -right-20 h-56 w-56 rounded-full blur-3xl", T.glow2)} />
+      <span className="pointer-events-none absolute inset-y-0 right-0 w-px bg-gradient-to-b from-transparent via-gold/30 to-transparent" />
+
       {/* Brand Header */}
-      <div className="flex h-20 items-center justify-between border-b border-slate-800/80 px-6">
+      <div className="relative flex h-20 items-center justify-between border-b border-white/5 px-6">
         <div className="flex items-center gap-3">
-          <div className="grid h-10 w-10 place-items-center rounded-xl bg-gradient-to-tr from-amber-500 via-indigo-600 to-purple-600 shadow-md">
-            <Sparkles size={20} className="text-white" />
+          <div className="relative">
+            <span className="absolute inset-0 rounded-xl bg-gold/40 blur-lg" />
+            <div className="relative grid h-10 w-10 place-items-center rounded-xl bg-gradient-to-br from-gold-light via-gold to-gold-dark shadow-lg shadow-gold/30 ring-1 ring-white/20">
+              <Sparkles size={20} className={T.solidText} />
+            </div>
           </div>
           <div>
-            <div className="font-display text-2xl font-bold tracking-wide text-white">
+            <div className="font-display text-2xl font-bold tracking-wide text-white drop-shadow">
               AURELIA
             </div>
-            <div className="-mt-1 text-[11px] font-semibold uppercase tracking-wider text-amber-400/90">
+            <div className="-mt-1 text-[11px] font-semibold uppercase tracking-wider text-gold-light/90">
               Real Estate CRM
             </div>
           </div>
         </div>
         <button
-          className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 lg:hidden"
+          className="rounded-lg p-1.5 text-white/60 transition-colors hover:bg-white/10 hover:text-white lg:hidden"
           onClick={() => setOpen(false)}
           aria-label="Close menu"
         >
@@ -99,55 +152,79 @@ export default function AdminLayout() {
       </div>
 
       {/* Navigation Groups */}
-      <nav className="scroll-thin flex-1 overflow-y-auto px-3.5 py-5 space-y-6">
+      <nav className="scroll-thin relative flex-1 space-y-6 overflow-y-auto px-3.5 py-5">
         {groups.map((g) => (
           <div key={g.title}>
-            <p className="mb-2 px-3 text-[11px] font-bold uppercase tracking-wider text-slate-400/70">
-              {g.title}
-            </p>
-            <div className="space-y-0.5">
-              {g.items.map(({ to, label, icon: Icon }) => (
-                <NavLink
-                  key={to}
-                  to={to}
-                  end={to === "/"}
-                  onClick={() => setOpen(false)}
-                  className={({ isActive }) =>
-                    cn(
-                      "flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-semibold transition-all duration-150",
-                      isActive
-                        ? "bg-gradient-to-r from-indigo-600/90 to-purple-600/90 text-white shadow-md shadow-indigo-600/20"
-                        : "text-slate-400 hover:bg-slate-800/60 hover:text-slate-200"
-                    )
-                  }
-                >
-                  <Icon size={18} />
-                  <span>{label}</span>
-                </NavLink>
-              ))}
+            <div className="mb-2 flex items-center gap-2 px-3">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-gold/80">{g.title}</p>
+              <span className="h-px flex-1 bg-gradient-to-r from-gold/30 to-transparent" />
+            </div>
+            <div className="space-y-1">
+              {g.items.map(({ to, label, icon: Icon }) => {
+                const isLogout = to === "/__logout";
+                return (
+                  <NavLink
+                    key={to}
+                    to={isLogout ? "/" : to}
+                    end={to === "/"}
+                    onClick={(e) => handleNav(to, e)}
+                    className={({ isActive }) =>
+                      cn(
+                        "group relative flex items-center gap-3 rounded-xl px-2.5 py-2 text-sm font-semibold transition-all duration-200",
+                        isLogout
+                          ? "text-white/65 hover:bg-red-500/10 hover:text-red-300"
+                          : isActive
+                            ? "bg-gradient-to-r from-gold/25 via-gold/10 to-transparent text-gold-light shadow-lg shadow-black/20 ring-1 ring-gold/30"
+                            : "text-white/75 hover:translate-x-0.5 hover:bg-white/5 hover:text-white"
+                      )
+                    }
+                  >
+                    {({ isActive }) => (
+                      <>
+                        {!isLogout && isActive && (
+                          <span className="absolute left-0 top-1/2 h-6 w-1 -translate-y-1/2 rounded-r-full bg-gradient-to-b from-gold-light to-gold shadow-[0_0_10px_rgba(184,144,58,0.8)]" />
+                        )}
+                        <span
+                          className={cn(
+                            "grid h-8 w-8 shrink-0 place-items-center rounded-lg transition-all duration-200",
+                            isLogout
+                              ? "bg-white/5 text-white/60 group-hover:bg-red-500/15 group-hover:text-red-300"
+                              : isActive
+                                ? cn("bg-gradient-to-br from-gold to-gold-dark shadow-md shadow-gold/30", T.solidText)
+                                : "bg-white/5 text-white/70 group-hover:scale-105 group-hover:bg-gold/15 group-hover:text-gold-light"
+                          )}
+                        >
+                          <Icon size={17} />
+                        </span>
+                        <span className="truncate">{label}</span>
+                      </>
+                    )}
+                  </NavLink>
+                );
+              })}
             </div>
           </div>
         ))}
       </nav>
 
-      {/* User Quick Sign Out */}
-      <div className="border-t border-slate-800/80 p-3">
-        <button
-          onClick={() => {
-            logout();
-            nav("/login");
-          }}
-          className="flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-semibold text-slate-400 hover:bg-slate-800/80 hover:text-red-400 transition-colors"
-        >
-          <LogOut size={18} />
-          <span>Sign out</span>
-        </button>
+      {/* Signed-in user */}
+      <div className="relative border-t border-white/5 bg-black/20 p-4 backdrop-blur-sm">
+        <div className="flex items-center gap-3 rounded-2xl border border-white/5 bg-white/5 p-2.5 transition-colors hover:border-gold/30 hover:bg-white/10">
+          <span className="relative grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-gold/30 to-gold/10 text-xs font-bold text-gold-light ring-1 ring-gold/40">
+            {(s.name || "A").split(" ").map((w) => w[0]).slice(0, 2).join("").toUpperCase()}
+            <span className={cn("absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full bg-emerald-400 ring-2", T.dotRing)} />
+          </span>
+          <div className="min-w-0">
+            <p className="truncate text-sm font-semibold text-white">{s.name}</p>
+            <p className="truncate text-[11px] font-medium text-gold-light/70">{s.role}</p>
+          </div>
+        </div>
       </div>
     </div>
   );
 
   return (
-    <div className="flex min-h-screen bg-[#F8F9FD] text-slate-800 transition-colors duration-200 dark:bg-[#0B0F19] dark:text-slate-100">
+    <div className="flex min-h-screen bg-sand text-slate-800 transition-colors duration-200 dark:bg-[#0B0F19] dark:text-slate-100">
       {/* Desktop Sidebar */}
       <div className="fixed inset-y-0 left-0 z-40 hidden w-64 lg:block">{Side}</div>
 

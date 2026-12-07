@@ -11,13 +11,12 @@ import { SectionHead } from '@/components/ui/SectionHead';
 import { EnquiryForm } from '@/components/EnquiryForm';
 import { ListingCard } from '@/components/ListingCard';
 import { MortgageCalculator } from '@/components/MortgageCalculator';
-import { getListing, getSimilarListings } from '@/api/api';
-import { listings } from '@/data/listings';
 import { ENQUIRY_FIELDS } from '@/data/forms';
 import { SITE } from '@/data/site';
 import { A } from '@/lib/assets';
 import { money } from '@/lib/format';
 import { useLocationContext } from '@/contexts/LocationContext';
+import { useSiteContent } from '@/contexts/SiteContentContext';
 import BurjBinghattiJacobCoResidences from '@/assets/images/burj-binghatti-jacob-co-2.png';
 import BurjBinghattiJacobCoResidences3 from '@/assets/images/burj-binghatti-jacob-co-3.png';
 import BurjBinghattiJacobCoResidences4 from '@/assets/images/burj-binghatti-jacob-co-4.png';
@@ -342,7 +341,9 @@ function PropertyGallery({
   rawImgs?: string[];
   alt: string;
 }) {
-  const photos = [...(rawImgs || []), ...(imgs || []).map((s) => A(s))];
+  const photos = Array.from(
+    new Set([...(rawImgs || []), ...(imgs || []).map((s) => A(s))].filter(Boolean))
+  );
   const [lb, setLb] = useState<number | null>(null);
 
   const close = useCallback(() => setLb(null), []);
@@ -451,13 +452,15 @@ function PropertyGallery({
 export default function PropertyDetail() {
   const { id = '' } = useParams();
   const { market } = useLocationContext();
+  const { getListings, getSimilarListings } = useSiteContent();
   const navigate = useNavigate();
+  const listings = getListings();
 
   // Find listing strictly belonging to the currently active market
-  const exact = useMemo(() => listings.find((item) => item.id === id && item.market === market), [id, market]);
+  const exact = useMemo(() => listings.find((item) => item.id === id && item.market === market), [listings, id, market]);
 
   // If not found in active market, check if this ID belongs to the previous market to find an equivalent
-  const prevL = useMemo(() => (!exact ? listings.find((item) => item.id === id) : undefined), [exact, id]);
+  const prevL = useMemo(() => (!exact ? listings.find((item) => item.id === id) : undefined), [listings, exact, id]);
 
   const equivL = useMemo(() => {
     if (!prevL) return undefined;
@@ -471,7 +474,7 @@ export default function PropertyDetail() {
       targetListings.find((item) => item.category === prevL.category) ||
       targetListings[0]
     );
-  }, [prevL, market]);
+  }, [listings, prevL, market]);
 
   const l = exact || equivL;
 
@@ -649,6 +652,7 @@ export default function PropertyDetail() {
             <h4>Request a viewing</h4>
             <p className="fine">We’ll respond within one business day.</p>
             <EnquiryForm
+              key={l.id}
               type="property"
               btn="Send enquiry"
               init={`Hi, I’m interested in “${l.title}” in ${l.loc}. Please share more details.`}

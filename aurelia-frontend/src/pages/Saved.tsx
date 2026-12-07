@@ -3,12 +3,13 @@ import { Link } from 'react-router-dom';
 import InnerPageBanner from '@/components/layout/InnerPageBanner';
 import { ListingCard } from '@/components/ListingCard';
 import { useSaved } from '@/contexts/SavedContext';
-import { getListings } from '@/api/api';
 import { useLocationContext } from '@/contexts/LocationContext';
+import { useSiteContent } from '@/contexts/SiteContentContext';
 
 export default function Saved() {
   const { saved } = useSaved();
   const { market, isPune } = useLocationContext();
+  const { getListings } = useSiteContent();
   const allSaved = getListings().filter((x) => saved.includes(x.id));
   const l = allSaved.filter((x) => x.market === market);
 

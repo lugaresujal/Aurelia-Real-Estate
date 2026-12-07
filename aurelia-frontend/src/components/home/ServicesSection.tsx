@@ -5,6 +5,7 @@ import { getServices, IconName } from '@/data/services';
 import { Reveal } from '@/components/ui/Reveal';
 import { SectionHead } from '@/components/ui/SectionHead';
 import { useLocationContext } from '@/contexts/LocationContext';
+import { useSiteContent } from '@/contexts/SiteContentContext';
 
 import serviceBg1 from '@/assets/images/service-bg-1.jpg';
 import serviceBg2 from '@/assets/images/service-bg-2.jpg';
@@ -267,7 +268,8 @@ const STYLES = `
 
 export default function ServicesSection() {
   const { market, isPune } = useLocationContext();
-  const currentServices = getServices(market);
+  const { getServices: getSiteServices } = useSiteContent();
+  const currentServices = getSiteServices(market) || getServices(market);
   const images = isPune ? PUNE_SERVICE_IMAGES : SERVICE_IMAGES;
 
   return (

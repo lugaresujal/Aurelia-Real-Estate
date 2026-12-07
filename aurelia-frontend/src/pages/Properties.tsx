@@ -4,17 +4,18 @@ import { SlidersHorizontal, ChevronLeft, ChevronRight } from 'lucide-react';
 import InnerPageBanner from '@/components/layout/InnerPageBanner';
 import { ListingCard } from '@/components/ListingCard';
 import { Seg } from '@/components/ui/Seg';
-import { getListings } from '@/api/api';
 import { BUY_BANDS, PROPERTY_TYPES } from '@/lib/constants';
 import { filterListings, locationsFor, paginate, readFilters } from '@/lib/listingFilters';
 import { fmtAed } from '@/lib/utils';
 import { useLocationContext } from '@/contexts/LocationContext';
+import { useSiteContent } from '@/contexts/SiteContentContext';
 
 export default function Properties() {
   const [q, setQ] = useSearchParams();
   const [open, setOpen] = useState(false);
   const top = useRef<HTMLElement>(null);
   const { market, setMarket, isPune } = useLocationContext();
+  const { getListings } = useSiteContent();
 
   const f = readFilters((k) => q.get(k) || '');
   // Always enforce the active location's market so content is completely separated
@@ -36,7 +37,8 @@ export default function Properties() {
     }
   }, [market]);
 
-  const list = useMemo(() => filterListings(f, getListings(market)), [q, market]);
+  const marketListings = getListings(market);
+  const list = useMemo(() => filterListings(f, marketListings), [q, market, marketListings]);
   const pg = paginate(list, f.page);
   const bands = BUY_BANDS;
 

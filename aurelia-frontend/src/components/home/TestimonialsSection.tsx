@@ -2,8 +2,8 @@ import React from 'react';
 import { Star, Quote, MapPin } from 'lucide-react';
 import { Reveal } from '@/components/ui/Reveal';
 import { SectionHead } from '@/components/ui/SectionHead';
-import { getTestimonials } from '@/data/testimonials';
 import { useLocationContext } from '@/contexts/LocationContext';
+import { useSiteContent } from '@/contexts/SiteContentContext';
 
 const CSS = `
 .home-tst{position:relative;overflow:hidden;padding:90px 0;background:#fbfbf9;
@@ -101,6 +101,7 @@ const initials = (name: string) =>
 
 export default function TestimonialsSection() {
   const { market, isPune } = useLocationContext();
+  const { getTestimonials } = useSiteContent();
   const list = getTestimonials(market);
 
   const avg = list.length

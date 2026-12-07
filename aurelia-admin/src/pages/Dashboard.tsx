@@ -1,5 +1,5 @@
-import { FormEvent, useState, useMemo } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { FormEvent, ReactNode, useEffect, useMemo, useState } from "react";
+import { Link } from "react-router-dom";
 import {
   ResponsiveContainer,
   AreaChart,
@@ -10,7 +10,10 @@ import {
   YAxis,
   Tooltip,
   CartesianGrid,
+  PieChart,
+  Pie,
   Cell,
+  Legend,
 } from "recharts";
 import {
   Building2,
@@ -20,791 +23,529 @@ import {
   Users,
   Plus,
   ArrowRight,
-  TrendingUp,
-  MapPin,
-  Eye,
-  MessageSquare,
-  Phone,
+  Mail,
   Sparkles,
-  CheckCircle2,
-  Check,
-  X,
-  Pencil,
-  Trash2,
-  Briefcase,
-  Search,
-  ExternalLink,
-  Flame,
-  Award,
+  MapPin,
+  TrendingUp,
 } from "lucide-react";
-import { useMarket } from "../lib/market";
-import { session } from "../api/auth";
-import { create, inMarket, list, remove, update } from "../api/store";
-import { DASHBOARD_DATA, MockLead } from "../data/dashboardMock";
+import { useMarket, Market } from "../lib/market";
+import { getToken, session } from "../api/auth";
+import { cmsCreate, cmsList, cmsListActivities, cmsUpdate } from "../api/cms";
+import { inMarket, list, listActivities, Row } from "../api/store";
+import { fmtDate, fmtDateTime, isToday, timeAgo } from "../lib/utils";
+import { Badge, Card, Empty } from "../components/ui";
+
+const STATUS = ["New", "Contacted", "Qualified", "Closed"] as const;
+const STATUS_TONES: Record<string, string> = { New: "blue", Contacted: "gold", Qualified: "teal", Closed: "gray" };
+const CHART_COLORS = ["#6366F1", "#B8903A", "#2A8FA3", "#2F8F6B", "#D9604C", "#8A6A22"];
+
+// ---- Shared style tokens (light + dark safe) -----------------------------
+const CARD =
+  "relative overflow-hidden rounded-3xl border border-slate-200/80 bg-white p-6 shadow-card transition-all duration-300 hover:shadow-lg dark:border-slate-800 dark:bg-slate-900";
+const TITLE = "text-xl font-bold text-slate-800 dark:text-slate-100";
+const TITLE_SM = "text-lg font-bold text-slate-800 dark:text-slate-100";
+const SUB = "text-xs text-slate-500 dark:text-slate-400";
+const HEAD_ROW = "flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800";
+const LINK_GOLD = "text-xs font-bold text-gold-dark hover:underline dark:text-gold-light";
+
+const AccentBar = () => <span className="mr-2.5 inline-block h-5 w-1 rounded-full bg-gradient-to-b from-gold to-gold-dark align-middle" />;
+
+const countBy = (rows: Row[], m: Market) => rows.filter((r) => (r.city ?? r.market) === m).length;
 
 export default function Dashboard() {
   const { market } = useMarket();
-  const navigate = useNavigate();
-  const [tick, setTick] = useState(0);
+  const [, setTick] = useState(0);
   const refresh = () => setTick((t) => t + 1);
 
-  // Real store data
-  const realEnq = inMarket(list("enquiries"), market);
-  const realVisits = inMarket(list("siteVisits"), market);
-  const realProjects = inMarket(list("projects"), market);
-  const realProps = inMarket(list("properties"), market);
-  const realClients = inMarket(list("clients"), market);
-  const realTasks = inMarket(list("tasks"), market);
+  // Fetch live MongoDB collections & activities on mount, and react to CMS updates
+  useEffect(() => {
+    window.addEventListener("aurelia-data", refresh);
+    if (getToken()) {
+      Promise.all([
+        cmsList("properties").catch(() => []),
+        cmsList("projects").catch(() => []),
+        cmsList("enquiries").catch(() => []),
+        cmsList("subscribers").catch(() => []),
+        cmsList("siteVisits").catch(() => []),
+        cmsList("clients").catch(() => []),
+        cmsList("tasks").catch(() => []),
+        cmsListActivities().catch(() => []),
+      ]).then(() => refresh());
+    }
+    return () => window.removeEventListener("aurelia-data", refresh);
+  }, []);
 
-  // Mock showcase data matching selected market
-  const mock = DASHBOARD_DATA[market];
+  // ---- Real MongoDB-backed data ----------------------------------------
+  const allProps = list("properties");
+  const allProjects = list("projects");
+  const allEnq = list("enquiries");
+  const allSubs = list("subscribers");
+  const allVisits = list("siteVisits");
+  const allClients = list("clients");
+  const tasks = inMarket(list("tasks"), market);
+  const activities = listActivities();
 
-  // User session
+  const props = inMarket(allProps, market);
+  const projects = inMarket(allProjects, market);
+  const enq = useMemo(
+    () => inMarket(allEnq, market).slice().sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt))),
+    [allEnq, market]
+  );
+  const subs = inMarket(allSubs, market);
+  const newEnq = enq.filter((e) => e.status === "New");
+  const visitsToday = inMarket(allVisits, market).filter((v) => v.status === "Scheduled" && isToday(v.date)).length;
+
+  const marketStats = (m: Market) => ({
+    properties: countBy(allProps, m),
+    projects: countBy(allProjects, m),
+    enquiries: countBy(allEnq, m),
+    newEnquiries: allEnq.filter((r) => (r.city ?? r.market) === m && r.status === "New").length,
+    subscribers: countBy(allSubs, m),
+    visits: countBy(allVisits, m),
+    clients: countBy(allClients, m),
+  });
+  const pune = marketStats("Pune");
+  const dubai = marketStats("Dubai");
+
+  // ---- Chart data (computed, never hardcoded) ---------------------------
+  const statusData = STATUS.map((s) => ({ name: s, count: enq.filter((e) => e.status === s).length }));
+
+  const monthData = useMemo(() => {
+    const out: { month: string; count: number }[] = [];
+    const now = new Date();
+    for (let i = 5; i >= 0; i -= 1) {
+      const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+      const count = enq.filter((e) => {
+        const c = new Date(e.createdAt);
+        return !Number.isNaN(c.getTime()) && c.getFullYear() === d.getFullYear() && c.getMonth() === d.getMonth();
+      }).length;
+      out.push({ month: d.toLocaleDateString("en-GB", { month: "short" }), count });
+    }
+    return out;
+  }, [enq]);
+
+  const sourceData = useMemo(() => {
+    const map = new Map<string, number>();
+    enq.forEach((e) => {
+      const s = String(e.source || "Other");
+      map.set(s, (map.get(s) || 0) + 1);
+    });
+    return [...map.entries()].map(([name, count]) => ({ name, count }));
+  }, [enq]);
+
+  const upcomingVisits = inMarket(allVisits, market)
+    .filter((v) => v.status === "Scheduled" && String(v.date) >= new Date().toISOString().slice(0, 10))
+    .slice()
+    .sort((a, b) => String(a.date).localeCompare(String(b.date)))
+    .slice(0, 4);
+
+  // ---- Session & greeting ----------------------------------------------
   const s = session();
-  const rawName = s?.name || "Rahul Patil";
-  const firstName = rawName.split(" ")[0];
-
-  // Greeting
+  const firstName = (s?.name || "Admin").split(" ")[0];
   const hour = new Date().getHours();
-  const greet =
-    hour < 12 ? "Good Morning" : hour < 17 ? "Good Afternoon" : "Good Evening";
+  const greet = hour < 12 ? "Good Morning" : hour < 17 ? "Good Afternoon" : "Good Evening";
 
-  // Task list states
+  // ---- Personal task list (persisted in MongoDB) ----------------------
   const [taskText, setTaskText] = useState("");
-  const [taskDue, setTaskDue] = useState("");
-  const [editId, setEditId] = useState<string | null>(null);
-  const [editText, setEditText] = useState("");
-
-  const addTask = (e: FormEvent) => {
+  const addTask = async (e: FormEvent) => {
     e.preventDefault();
     if (!taskText.trim()) return;
-    create("tasks", {
-      city: market,
-      title: taskText.trim(),
-      done: false,
-      due: taskDue,
-    });
+    await cmsCreate("tasks", { city: market, title: taskText.trim(), done: false, due: "" }).catch(() => {});
     setTaskText("");
-    setTaskDue("");
+    refresh();
+  };
+  const toggleTask = async (t: Row) => {
+    await cmsUpdate("tasks", t.id, { done: !t.done }).catch(() => {});
     refresh();
   };
 
-  const saveEdit = (id: string) => {
-    if (editText.trim()) update("tasks", id, { title: editText.trim() });
-    setEditId(null);
-    refresh();
+  const metric = (
+    to: string,
+    label: string,
+    value: number | string,
+    icon: ReactNode,
+    tone: string
+  ) => (
+    <Link
+      to={to}
+      className="group relative overflow-hidden rounded-3xl border border-slate-200/80 bg-white p-5 shadow-card transition-all duration-300 hover:-translate-y-1 hover:border-gold/50 hover:shadow-xl dark:border-slate-800 dark:bg-slate-900 dark:hover:border-gold/40"
+    >
+      {/* top accent stripe */}
+      <span className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-gold via-gold-light to-gold-dark opacity-70 transition-opacity group-hover:opacity-100" />
+      {/* soft glow */}
+      <span className="pointer-events-none absolute -right-8 -top-8 h-24 w-24 rounded-full bg-gold/10 blur-2xl transition-all duration-500 group-hover:scale-150 group-hover:bg-gold/20" />
+      <div className="relative flex items-center justify-between">
+        <span className={`grid h-12 w-12 place-items-center rounded-2xl shadow-md transition-transform duration-300 group-hover:scale-110 group-hover:-rotate-3 ${tone}`}>
+          {icon}
+        </span>
+        <span className="grid h-7 w-7 place-items-center rounded-full bg-slate-100 text-slate-500 transition-all group-hover:bg-gold group-hover:text-white dark:bg-slate-800 dark:text-slate-300">
+          <ArrowRight size={14} className="transition-transform group-hover:translate-x-0.5" />
+        </span>
+      </div>
+      <div className="relative mt-4">
+        <div className="text-3xl font-extrabold tracking-tight text-slate-800 dark:text-slate-50">{value}</div>
+        <div className="mt-1 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">{label}</div>
+      </div>
+    </Link>
+  );
+
+  const chartTooltip = {
+    contentStyle: {
+      backgroundColor: "#10262A",
+      borderRadius: "14px",
+      border: "1px solid rgba(184,144,58,0.35)",
+      boxShadow: "0 10px 25px -5px rgba(0,0,0,0.35)",
+      color: "#EAD9A8",
+      fontSize: "12px",
+    },
+    labelStyle: { color: "#FFFFFF", fontWeight: 700 },
+    itemStyle: { color: "#EAD9A8" },
   };
-
-  // Lead filter tab in recent leads
-  const [leadFilter, setLeadFilter] = useState<"All" | "Hot" | "Qualified" | "New">("All");
-
-  const displayedLeads = useMemo(() => {
-    if (leadFilter === "All") return mock.recentLeads;
-    return mock.recentLeads.filter((l) => l.status === leadFilter);
-  }, [leadFilter, mock.recentLeads]);
-
-  // Fallback image handler for hero villa
-  const [heroImgSrc, setHeroImgSrc] = useState(mock.heroVillaImage);
-
-  // Sync image when market changes
-  useMemo(() => {
-    setHeroImgSrc(mock.heroVillaImage);
-  }, [mock.heroVillaImage]);
 
   return (
     <div className="rise space-y-8 pb-12">
-      {/* =========================================================================
-          1. TOP WELCOME BANNER (medium size)
-          ========================================================================= */}
-      <div className="relative overflow-hidden rounded-3xl border border-slate-200/80 bg-white shadow-card transition-all duration-300 dark:border-slate-800 dark:bg-slate-900">
+      {/* 1. Welcome banner */}
+      <div className="relative overflow-hidden rounded-3xl border border-slate-200/80 bg-white shadow-card transition-all duration-300 hover:shadow-lg dark:border-slate-800 dark:bg-slate-900">
+        {/* decorative glows */}
+        <span className="pointer-events-none absolute -left-16 -top-16 h-56 w-56 rounded-full bg-gold/15 blur-3xl dark:bg-gold/10" />
+        <span className="pointer-events-none absolute -bottom-20 left-1/3 h-52 w-52 rounded-full bg-lagoon/10 blur-3xl" />
+        <span className="pointer-events-none absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-gold via-gold-light to-lagoon" />
         <div className="grid grid-cols-1 lg:grid-cols-12 items-stretch min-h-[150px]">
-          {/* Left Text & Action Buttons */}
           <div className="relative z-10 flex flex-col justify-center p-5 sm:p-6 lg:col-span-8 bg-gradient-to-r from-white via-white/95 to-transparent dark:from-slate-900 dark:via-slate-900/95">
-            <div>
-              <p className="text-xs sm:text-sm font-semibold tracking-wide text-slate-500 dark:text-slate-400">
-                {greet},
-              </p>
-              <h1 className="mt-0.5 flex items-center gap-2 text-2xl sm:text-3xl font-extrabold tracking-tight text-indigo-600 dark:text-indigo-400 font-sans">
-                <span>{firstName}!</span>
-                <span className="inline-block text-xl sm:text-2xl animate-bounce">👋</span>
-              </h1>
-              <p className="mt-1.5 text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed max-w-xl">
-                You have <strong className="font-bold text-slate-900 dark:text-white">4 new opportunities</strong> today —{" "}
-                <span className="text-slate-700 dark:text-slate-300">1 fresh leads, 0 site visits and 3 hot prospects to call.</span>
-              </p>
-            </div>
-
-            {/* Banner CTA Buttons */}
+            <p className="text-xs sm:text-sm font-semibold tracking-wide text-slate-600 dark:text-slate-300">{greet},</p>
+            <h1 className="mt-0.5 flex items-center gap-2 text-2xl sm:text-3xl font-extrabold tracking-tight text-ink dark:text-gold-light font-sans">
+              <span>{firstName}!</span>
+              <span className="inline-block text-xl sm:text-2xl animate-bounce">👋</span>
+            </h1>
+            <p className="mt-1.5 text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed max-w-xl">
+              You have <strong className="font-bold text-slate-900 dark:text-white">{newEnq.length} new {newEnq.length === 1 ? "enquiry" : "enquiries"}</strong> and{" "}
+              <strong className="font-bold text-slate-900 dark:text-white">{visitsToday} site {visitsToday === 1 ? "visit" : "visits"}</strong> scheduled today in {market}.
+            </p>
             <div className="mt-4 flex flex-wrap items-center gap-2.5">
-              <Link
-                to="/properties"
-                className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-indigo-600 to-purple-600 px-4 py-2 text-xs sm:text-sm font-semibold text-white shadow-md shadow-indigo-500/20 transition-all hover:from-indigo-700 hover:to-purple-700 hover:shadow-lg hover:shadow-indigo-500/30 active:scale-[0.98]"
-              >
-                <Building2 size={14} />
-                <span>Find properties</span>
+              <Link to="/enquiries" className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-ink to-ink-2 px-4 py-2 text-xs sm:text-sm font-semibold text-white shadow-md transition-all hover:-translate-y-0.5 hover:shadow-lg active:scale-[0.98] dark:from-gold dark:to-gold-light dark:text-ink">
+                <Inbox size={14} /> Review enquiries
               </Link>
-
-              <button
-                onClick={() => setLeadFilter("Hot")}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white/90 px-3.5 py-2 text-xs sm:text-sm font-semibold text-slate-700 shadow-sm transition-all hover:bg-slate-50 hover:border-slate-300 dark:border-slate-700 dark:bg-slate-800/90 dark:text-slate-200 dark:hover:bg-slate-800"
-              >
-                <Users size={14} className="text-indigo-500" />
-                <span>Show hot leads</span>
-              </button>
-
-              <Link
-                to="/site-visits"
-                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white/90 px-3.5 py-2 text-xs sm:text-sm font-semibold text-slate-700 shadow-sm transition-all hover:bg-slate-50 hover:border-slate-300 dark:border-slate-700 dark:bg-slate-800/90 dark:text-slate-200 dark:hover:bg-slate-800"
-              >
-                <CalendarCheck size={14} className="text-indigo-500" />
-                <span>Today's meetings</span>
+              <Link to="/site-visits" className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white/90 px-3.5 py-2 text-xs sm:text-sm font-semibold text-slate-700 shadow-sm transition-all hover:-translate-y-0.5 hover:border-gold hover:text-gold-dark dark:border-slate-700 dark:bg-slate-800/90 dark:text-slate-100 dark:hover:text-gold-light">
+                <CalendarCheck size={14} className="text-gold" /> Today's visits
+              </Link>
+              <Link to="/properties" className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white/90 px-3.5 py-2 text-xs sm:text-sm font-semibold text-slate-700 shadow-sm transition-all hover:-translate-y-0.5 hover:border-gold hover:text-gold-dark dark:border-slate-700 dark:bg-slate-800/90 dark:text-slate-100 dark:hover:text-gold-light">
+                <Home size={14} className="text-gold" /> Properties
               </Link>
             </div>
           </div>
-
-          {/* Right Villa Architecture Visual (fading into the card background) */}
           <div className="relative lg:col-span-4 hidden lg:block overflow-hidden">
-            <img
-              src={heroImgSrc}
-              onError={() => setHeroImgSrc("/hero-fallback.jpg")}
-              alt="Luxury Architecture"
-              className="absolute inset-0 h-full w-full object-cover object-center transition-transform duration-700 hover:scale-105"
-            />
-            {/* Smooth gradient fade overlay from left to right */}
+            <img src="/hero-fallback.jpg" alt="Aurelia portfolio" className="absolute inset-0 h-full w-full object-cover object-center transition-transform duration-700 hover:scale-105" />
             <div className="absolute inset-0 bg-gradient-to-r from-white via-white/20 to-transparent dark:from-slate-900 dark:via-slate-900/20" />
-            <div className="absolute bottom-2.5 right-3 rounded-lg bg-black/40 px-2.5 py-0.5 text-[10px] font-semibold text-white/90 backdrop-blur-md">
+            <div className="absolute bottom-2.5 right-3 rounded-lg bg-black/60 px-2.5 py-0.5 text-[10px] font-semibold text-gold-light backdrop-blur-md">
               Aurelia Signature Portfolio · {market}
             </div>
           </div>
         </div>
       </div>
 
-      {/* =========================================================================
-          2. CORE METRICS STRIP (Purple, Blue, Orange, Teal, Amber icon cards)
-          ========================================================================= */}
+      {/* 2. Core metrics */}
       <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
-        {/* Card 1: Total Properties (Purple) */}
-        <Link
-          to="/properties"
-          className="group relative overflow-hidden rounded-3xl border border-slate-200/80 bg-white p-5 shadow-card transition-all duration-300 hover:-translate-y-1 hover:border-purple-300 hover:shadow-lg dark:border-slate-800 dark:bg-slate-900 dark:hover:border-purple-800"
-        >
-          <div className="flex items-center justify-between">
-            <span className="grid h-12 w-12 place-items-center rounded-2xl bg-purple-100 text-purple-600 transition-transform group-hover:scale-110 dark:bg-purple-950/80 dark:text-purple-300">
-              <Home size={22} />
-            </span>
-            <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-bold text-emerald-600 dark:bg-emerald-950/50 dark:text-emerald-400">
-              {mock.metrics.totalProperties.change}
-            </span>
-          </div>
-          <div className="mt-4">
-            <div className="text-3xl font-extrabold tracking-tight text-slate-800 dark:text-slate-100">
-              {realProps.length > 0 ? realProps.length : mock.metrics.totalProperties.value}
-            </div>
-            <div className="mt-1 text-xs font-semibold text-slate-400 uppercase tracking-wider">
-              Total Properties
-            </div>
-          </div>
-        </Link>
-
-        {/* Card 2: Total Projects (Blue) */}
-        <Link
-          to="/projects"
-          className="group relative overflow-hidden rounded-3xl border border-slate-200/80 bg-white p-5 shadow-card transition-all duration-300 hover:-translate-y-1 hover:border-blue-300 hover:shadow-lg dark:border-slate-800 dark:bg-slate-900 dark:hover:border-blue-800"
-        >
-          <div className="flex items-center justify-between">
-            <span className="grid h-12 w-12 place-items-center rounded-2xl bg-blue-100 text-blue-600 transition-transform group-hover:scale-110 dark:bg-blue-950/80 dark:text-blue-300">
-              <Building2 size={22} />
-            </span>
-            <span className="rounded-full bg-blue-50 px-2.5 py-0.5 text-[11px] font-bold text-blue-600 dark:bg-blue-950/50 dark:text-blue-400">
-              {mock.metrics.totalProjects.change}
-            </span>
-          </div>
-          <div className="mt-4">
-            <div className="text-3xl font-extrabold tracking-tight text-slate-800 dark:text-slate-100">
-              {realProjects.length > 0 ? realProjects.length : mock.metrics.totalProjects.value}
-            </div>
-            <div className="mt-1 text-xs font-semibold text-slate-400 uppercase tracking-wider">
-              Total Projects
-            </div>
-          </div>
-        </Link>
-
-        {/* Card 3: Total Leads (Orange) */}
-        <Link
-          to="/enquiries"
-          className="group relative overflow-hidden rounded-3xl border border-slate-200/80 bg-white p-5 shadow-card transition-all duration-300 hover:-translate-y-1 hover:border-orange-300 hover:shadow-lg dark:border-slate-800 dark:bg-slate-900 dark:hover:border-orange-800"
-        >
-          <div className="flex items-center justify-between">
-            <span className="grid h-12 w-12 place-items-center rounded-2xl bg-orange-100 text-orange-600 transition-transform group-hover:scale-110 dark:bg-orange-950/80 dark:text-orange-300">
-              <Inbox size={22} />
-            </span>
-            <span className="rounded-full bg-amber-50 px-2.5 py-0.5 text-[11px] font-bold text-amber-600 dark:bg-amber-950/50 dark:text-amber-400">
-              {mock.metrics.totalLeads.change}
-            </span>
-          </div>
-          <div className="mt-4">
-            <div className="text-3xl font-extrabold tracking-tight text-slate-800 dark:text-slate-100">
-              {realEnq.length > 0 ? realEnq.length : mock.metrics.totalLeads.value}
-            </div>
-            <div className="mt-1 text-xs font-semibold text-slate-400 uppercase tracking-wider">
-              Total Leads
-            </div>
-          </div>
-        </Link>
-
-        {/* Card 4: Total Clients (Teal/Green) */}
-        <Link
-          to="/clients"
-          className="group relative overflow-hidden rounded-3xl border border-slate-200/80 bg-white p-5 shadow-card transition-all duration-300 hover:-translate-y-1 hover:border-teal-300 hover:shadow-lg dark:border-slate-800 dark:bg-slate-900 dark:hover:border-teal-800"
-        >
-          <div className="flex items-center justify-between">
-            <span className="grid h-12 w-12 place-items-center rounded-2xl bg-teal-100 text-teal-600 transition-transform group-hover:scale-110 dark:bg-teal-950/80 dark:text-teal-300">
-              <Users size={22} />
-            </span>
-            <span className="rounded-full bg-teal-50 px-2.5 py-0.5 text-[11px] font-bold text-teal-600 dark:bg-teal-950/50 dark:text-teal-400">
-              {mock.metrics.totalClients.change}
-            </span>
-          </div>
-          <div className="mt-4">
-            <div className="text-3xl font-extrabold tracking-tight text-slate-800 dark:text-slate-100">
-              {realClients.length > 0 ? realClients.length : mock.metrics.totalClients.value}
-            </div>
-            <div className="mt-1 text-xs font-semibold text-slate-400 uppercase tracking-wider">
-              Total Clients
-            </div>
-          </div>
-        </Link>
-
-        {/* Card 5: Inventory Value (Amber/Gold) */}
-        <div className="group relative overflow-hidden rounded-3xl border border-slate-200/80 bg-white p-5 shadow-card transition-all duration-300 hover:-translate-y-1 hover:border-amber-300 hover:shadow-lg dark:border-slate-800 dark:bg-slate-900 dark:hover:border-amber-800 col-span-2 sm:col-span-1">
-          <div className="flex items-center justify-between">
-            <span className="grid h-12 w-12 place-items-center rounded-2xl bg-amber-100 text-amber-600 transition-transform group-hover:scale-110 dark:bg-amber-950/80 dark:text-amber-300">
-              <Briefcase size={22} />
-            </span>
-            <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-bold text-emerald-600 dark:bg-emerald-950/50 dark:text-emerald-400">
-              {mock.metrics.activeInventoryValue.change}
-            </span>
-          </div>
-          <div className="mt-4">
-            <div className="text-3xl font-extrabold tracking-tight text-slate-800 dark:text-slate-100">
-              {mock.metrics.activeInventoryValue.value}
-            </div>
-            <div className="mt-1 text-xs font-semibold text-slate-400 uppercase tracking-wider">
-              Active Listings Value
-            </div>
-          </div>
-        </div>
+        {metric("/properties", "Total Properties", props.length, <Home size={22} />, "bg-gradient-to-br from-ink to-ink-2 text-gold-light")}
+        {metric("/projects", "Total Projects", projects.length, <Building2 size={22} />, "bg-gradient-to-br from-gold to-gold-dark text-white")}
+        {metric("/enquiries", "Total Enquiries", enq.length, <Inbox size={22} />, "bg-gradient-to-br from-lagoon to-lagoon/70 text-white")}
+        {metric("/enquiries", "New Enquiries", newEnq.length, <TrendingUp size={22} />, "bg-gradient-to-br from-coral to-coral/70 text-white")}
+        {metric("/subscribers", "Total Subscribers", subs.length, <Mail size={22} />, "bg-gradient-to-br from-leaf to-leaf/70 text-white")}
       </div>
 
-      {/* =========================================================================
-          3. QUICK ACTIONS (full-width row)
-          ========================================================================= */}
-      <div className="rounded-3xl border border-slate-200/80 bg-white p-5 shadow-card dark:border-slate-800 dark:bg-slate-900">
-        <div className="flex items-center gap-2 pb-3 border-b border-slate-100 dark:border-slate-800 text-base font-bold text-slate-800 dark:text-slate-100">
-          <Sparkles size={16} className="text-amber-500" /> Quick Actions
-        </div>
-        <div className="mt-3.5 grid grid-cols-2 sm:grid-cols-4 gap-3">
-          <Link
-            to="/properties"
-            className="flex flex-col items-center justify-center p-3 rounded-2xl bg-slate-50 text-slate-700 hover:bg-indigo-50 hover:text-indigo-600 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-indigo-950 dark:hover:text-indigo-300 transition-colors text-center text-xs font-semibold"
-          >
-            <Plus size={16} className="mb-1" />
-            <span>Add Property</span>
-          </Link>
-          <Link
-            to="/projects"
-            className="flex flex-col items-center justify-center p-3 rounded-2xl bg-slate-50 text-slate-700 hover:bg-indigo-50 hover:text-indigo-600 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-indigo-950 dark:hover:text-indigo-300 transition-colors text-center text-xs font-semibold"
-          >
-            <Plus size={16} className="mb-1" />
-            <span>Add Project</span>
-          </Link>
-          <Link
-            to="/enquiries"
-            className="flex flex-col items-center justify-center p-3 rounded-2xl bg-slate-50 text-slate-700 hover:bg-indigo-50 hover:text-indigo-600 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-indigo-950 dark:hover:text-indigo-300 transition-colors text-center text-xs font-semibold"
-          >
-            <Inbox size={16} className="mb-1" />
-            <span>View Leads</span>
-          </Link>
-          <Link
-            to="/clients"
-            className="flex flex-col items-center justify-center p-3 rounded-2xl bg-slate-50 text-slate-700 hover:bg-indigo-50 hover:text-indigo-600 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-indigo-950 dark:hover:text-indigo-300 transition-colors text-center text-xs font-semibold"
-          >
-            <Users size={16} className="mb-1" />
-            <span>Clients</span>
-          </Link>
-        </div>
-      </div>
-
-      {/* =========================================================================
-          4. LEADS ANALYTICS & PIPELINE FUNNEL CHARTS
-          ========================================================================= */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Chart 1: Monthly Inquiries & Site Visits Trend */}
-        <div className="rounded-3xl border border-slate-200/80 bg-white p-6 shadow-card dark:border-slate-800 dark:bg-slate-900 lg:col-span-2">
-          <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
-            <div>
-              <h2 className="text-xl font-bold text-slate-800 dark:text-slate-100 font-sans">
-                Leads Growth & Deal Conversion
-              </h2>
-              <p className="text-xs text-slate-400 mt-0.5">
-                Monthly volume of incoming inquiries, verified site visits, and completed bookings
-              </p>
-            </div>
-            <div className="flex items-center gap-4 text-xs font-semibold">
-              <span className="flex items-center gap-1.5 text-indigo-600 dark:text-indigo-400">
-                <span className="h-2.5 w-2.5 rounded-full bg-indigo-600" /> Leads
-              </span>
-              <span className="flex items-center gap-1.5 text-blue-500">
-                <span className="h-2.5 w-2.5 rounded-full bg-blue-500" /> Site Visits
-              </span>
-              <span className="flex items-center gap-1.5 text-emerald-500">
-                <span className="h-2.5 w-2.5 rounded-full bg-emerald-500" /> Deals
-              </span>
-            </div>
-          </div>
-
-          <div className="h-72 w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={mock.monthlyInquiries} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
-                <defs>
-                  <linearGradient id="colorLeads" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#6366F1" stopOpacity={0.4} />
-                    <stop offset="95%" stopColor="#6366F1" stopOpacity={0} />
-                  </linearGradient>
-                  <linearGradient id="colorVisits" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#3B82F6" stopOpacity={0.3} />
-                    <stop offset="95%" stopColor="#3B82F6" stopOpacity={0} />
-                  </linearGradient>
-                </defs>
-                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgba(148, 163, 184, 0.15)" />
-                <XAxis dataKey="month" stroke="#94A3B8" fontSize={12} tickLine={false} axisLine={false} />
-                <YAxis stroke="#94A3B8" fontSize={12} tickLine={false} axisLine={false} />
-                <Tooltip
-                  contentStyle={{
-                    backgroundColor: "#1E293B",
-                    borderRadius: "16px",
-                    border: "none",
-                    boxShadow: "0 10px 25px -5px rgba(0,0,0,0.3)",
-                    color: "#fff",
-                    fontSize: "12px",
-                  }}
-                />
-                <Area
-                  type="monotone"
-                  dataKey="leads"
-                  stroke="#6366F1"
-                  strokeWidth={3}
-                  fillOpacity={1}
-                  fill="url(#colorLeads)"
-                />
-                <Area
-                  type="monotone"
-                  dataKey="visits"
-                  stroke="#3B82F6"
-                  strokeWidth={2}
-                  fillOpacity={1}
-                  fill="url(#colorVisits)"
-                />
-              </AreaChart>
-            </ResponsiveContainer>
-          </div>
-        </div>
-
-        {/* Chart 2: Pipeline Funnel */}
-        <div className="rounded-3xl border border-slate-200/80 bg-white p-6 shadow-card dark:border-slate-800 dark:bg-slate-900 flex flex-col justify-between">
-          <div>
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
-              <h2 className="text-xl font-bold text-slate-800 dark:text-slate-100 font-sans">
-                CRM Pipeline Funnel
-              </h2>
-              <span className="text-xs font-bold text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-950 px-2 py-0.5 rounded-full">
-                Active Funnel
-              </span>
-            </div>
-
-            <div className="mt-5 space-y-3.5">
-              {mock.pipelineFunnel.map((step) => (
-                <div key={step.stage}>
-                  <div className="flex justify-between text-xs font-semibold mb-1">
-                    <span className="text-slate-700 dark:text-slate-200">{step.stage}</span>
-                    <span className="text-slate-400">
-                      {step.count} leads ({step.percentage}%)
-                    </span>
-                  </div>
-                  <div className="h-2.5 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
-                    <div
-                      className="h-full rounded-full transition-all duration-700"
-                      style={{
-                        width: `${step.percentage}%`,
-                        backgroundColor: step.color,
-                      }}
-                    />
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          <div className="mt-6 pt-4 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs text-slate-500">
-            <span>Overall Conversion Rate</span>
-            <strong className="text-emerald-600 dark:text-emerald-400 font-bold text-sm">
-              19.2% (High)
-            </strong>
-          </div>
-        </div>
-      </div>
-
-      {/* =========================================================================
-          5. RECENT LEADS (Interactive CRM Table with Statuses & Actions)
-          ========================================================================= */}
-      <div className="rounded-3xl border border-slate-200/80 bg-white p-6 shadow-card dark:border-slate-800 dark:bg-slate-900">
-        <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-slate-100 dark:border-slate-800">
-          <div>
-            <div className="flex items-center gap-2">
-              <h2 className="text-xl font-bold text-slate-800 dark:text-slate-100 font-sans">
-                Recent High-Intent Leads
-              </h2>
-              <span className="rounded-full bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300 px-2.5 py-0.5 text-xs font-bold inline-flex items-center gap-1">
-                <Flame size={12} /> {market} Opportunities
-              </span>
-            </div>
-            <p className="text-xs text-slate-400 mt-0.5">
-              Direct inquiries submitted from website, WhatsApp, campaigns, and referral network
-            </p>
-          </div>
-
-          {/* Filter Pills */}
-          <div className="flex items-center gap-1.5 rounded-2xl bg-slate-100 p-1 dark:bg-slate-800 text-xs font-semibold">
-            {(["All", "Hot", "Qualified", "New"] as const).map((tab) => (
-              <button
-                key={tab}
-                onClick={() => setLeadFilter(tab)}
-                className={`rounded-xl px-3 py-1.5 transition-all ${leadFilter === tab
-                    ? "bg-white text-indigo-600 shadow-sm dark:bg-slate-900 dark:text-indigo-400"
-                    : "text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200"
-                  }`}
-              >
-                {tab}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {/* Leads Table */}
-        <div className="mt-4 overflow-x-auto">
-          <table className="w-full text-left border-collapse text-sm">
-            <thead>
-              <tr className="border-b border-slate-100 text-[11px] font-bold uppercase tracking-wider text-slate-400 dark:border-slate-800">
-                <th className="pb-3 pl-2">Prospect</th>
-                <th className="pb-3">Interested Property</th>
-                <th className="pb-3">Budget</th>
-                <th className="pb-3">Channel</th>
-                <th className="pb-3">Status</th>
-                <th className="pb-3">Time</th>
-                <th className="pb-3 text-right pr-2">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60 font-medium">
-              {displayedLeads.map((lead) => (
-                <tr
-                  key={lead.id}
-                  className="group hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors"
-                >
-                  {/* Prospect Name & Contact */}
-                  <td className="py-3.5 pl-2">
-                    <div className="flex items-center gap-3">
-                      <span className="grid h-10 w-10 place-items-center rounded-2xl bg-indigo-50 text-xs font-bold text-indigo-600 dark:bg-indigo-950 dark:text-indigo-400 shadow-sm">
-                        {lead.avatar}
-                      </span>
-                      <div>
-                        <div className="font-bold text-slate-800 dark:text-slate-100">
-                          {lead.name}
-                        </div>
-                        <div className="text-xs text-slate-400">{lead.phone}</div>
-                      </div>
-                    </div>
-                  </td>
-
-                  {/* Property */}
-                  <td className="py-3.5">
-                    <div className="font-semibold text-slate-700 dark:text-slate-200">
-                      {lead.property}
-                    </div>
-                    <div className="text-xs text-slate-400">{lead.interest}</div>
-                  </td>
-
-                  {/* Budget */}
-                  <td className="py-3.5 font-bold text-slate-800 dark:text-slate-100">
-                    {lead.budget}
-                  </td>
-
-                  {/* Source */}
-                  <td className="py-3.5">
-                    <span className="inline-flex items-center rounded-lg bg-slate-100 px-2 py-0.5 text-xs text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-                      {lead.source}
-                    </span>
-                  </td>
-
-                  {/* Status Badge */}
-                  <td className="py-3.5">
-                    <span
-                      className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-bold ${lead.status === "Hot"
-                          ? "bg-red-50 text-red-600 dark:bg-red-950/80 dark:text-red-400"
-                          : lead.status === "Qualified"
-                            ? "bg-emerald-50 text-emerald-600 dark:bg-emerald-950/80 dark:text-emerald-400"
-                            : lead.status === "Warm"
-                              ? "bg-amber-50 text-amber-600 dark:bg-amber-950/80 dark:text-amber-400"
-                              : "bg-blue-50 text-blue-600 dark:bg-blue-950/80 dark:text-blue-400"
-                        }`}
-                    >
-                      {lead.status === "Hot" && <Flame size={11} />}
-                      {lead.status}
-                    </span>
-                  </td>
-
-                  {/* Time */}
-                  <td className="py-3.5 text-xs text-slate-400 whitespace-nowrap">
-                    {lead.time}
-                  </td>
-
-                  {/* Action Buttons */}
-                  <td className="py-3.5 pr-2 text-right">
-                    <div className="flex items-center justify-end gap-1.5 opacity-90 group-hover:opacity-100">
-                      <a
-                        href={`tel:${lead.phone.replace(/\s+/g, "")}`}
-                        className="rounded-xl border border-slate-200 p-2 text-slate-600 hover:bg-indigo-50 hover:text-indigo-600 hover:border-indigo-200 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800 transition-colors"
-                        title="Call Prospect"
-                      >
-                        <Phone size={14} />
-                      </a>
-                      <a
-                        href={`https://wa.me/${lead.phone.replace(/[^0-9]/g, "")}`}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="rounded-xl border border-slate-200 p-2 text-emerald-600 hover:bg-emerald-50 hover:border-emerald-200 dark:border-slate-700 dark:hover:bg-emerald-950/50 transition-colors"
-                        title="WhatsApp"
-                      >
-                        <MessageSquare size={14} />
-                      </a>
-                      <Link
-                        to="/enquiries"
-                        className="rounded-xl bg-slate-100 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-indigo-600 hover:text-white dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-indigo-600 transition-colors"
-                      >
-                        View
-                      </Link>
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-
-        <div className="mt-4 pt-4 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs text-slate-400">
-          <span>Showing {displayedLeads.length} high-intent leads in {market}</span>
-          <Link
-            to="/enquiries"
-            className="font-bold text-indigo-600 dark:text-indigo-400 hover:underline flex items-center gap-1"
-          >
-            Open Full CRM Database <ArrowRight size={13} />
-          </Link>
-        </div>
-      </div>
-
-      {/* =========================================================================
-          6. PROPERTY PERFORMANCE OVERVIEW
-          ========================================================================= */}
-      <div className="rounded-3xl border border-slate-200/80 bg-white p-6 shadow-card dark:border-slate-800 dark:bg-slate-900">
-        <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-100 dark:border-slate-800">
-          <div>
-            <h2 className="text-xl font-bold text-slate-800 dark:text-slate-100 font-sans">
-              Property Performance & Market Demand
-            </h2>
-            <p className="text-xs text-slate-400 mt-0.5">
-              Top tracked luxury residential & commercial listings in {market}
-            </p>
-          </div>
-          <Link
-            to="/properties"
-            className="text-xs font-bold text-indigo-600 dark:text-indigo-400 hover:underline flex items-center gap-1"
-          >
-            Manage All Properties <ArrowRight size={13} />
-          </Link>
-        </div>
-
-        <div className="mt-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          {mock.recentProperties.map((prop) => (
-            <div
-              key={prop.id}
-              className="group overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-sm transition-all duration-300 hover:-translate-y-1 hover:border-indigo-300 hover:shadow-md dark:border-slate-800 dark:bg-slate-900/60"
-            >
-              <div className="relative aspect-[16/10] overflow-hidden bg-slate-100 dark:bg-slate-800">
-                <img
-                  src={prop.image}
-                  alt={prop.title}
-                  className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
-                />
-                <span className="absolute top-2.5 right-2.5 rounded-full bg-black/60 px-2 py-0.5 text-[11px] font-bold text-white backdrop-blur-md">
-                  {prop.status}
-                </span>
-                <span className="absolute bottom-2.5 left-2.5 rounded-xl bg-white/95 px-2.5 py-1 text-xs font-extrabold text-slate-900 shadow-sm dark:bg-slate-900/95 dark:text-white">
-                  {prop.price}
-                </span>
-              </div>
-
-              <div className="p-4">
-                <h3 className="font-bold text-slate-800 dark:text-slate-100 text-sm line-clamp-1 group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors">
-                  {prop.title}
-                </h3>
-                <p className="mt-1 flex items-center gap-1 text-xs text-slate-400">
-                  <MapPin size={12} className="text-slate-400" />
-                  <span>{prop.location}</span>
-                </p>
-
-                <div className="mt-3.5 pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs">
-                  <span className="flex items-center gap-1 text-slate-500">
-                    <Eye size={13} /> {prop.views} views
-                  </span>
-                  <span className="font-bold text-emerald-600 dark:text-emerald-400">
-                    {prop.inquiries} inquiries
-                  </span>
-                </div>
-              </div>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      {/* =========================================================================
-          7. UPCOMING SITE VISITS & RECENT ACTIVITY AUDIT FEED
-          ========================================================================= */}
+      {/* 3. India / Dubai market statistics */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Upcoming Site Visits */}
-        <div className="rounded-3xl border border-slate-200/80 bg-white p-6 shadow-card dark:border-slate-800 dark:bg-slate-900 flex flex-col justify-between">
-          <div>
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
-              <div className="flex items-center gap-2">
-                <CalendarCheck size={18} className="text-blue-500" />
-                <h2 className="text-xl font-bold text-slate-800 dark:text-slate-100 font-sans">
-                  Upcoming Site Visits & Meetings
-                </h2>
+        {([["Pune", "India", pune], ["Dubai", "Dubai", dubai]] as const).map(([m, country, st]) => (
+          <div
+            key={m}
+            className={`relative overflow-hidden rounded-3xl border bg-white p-6 shadow-card transition-all duration-300 hover:shadow-lg dark:bg-slate-900 ${market === m ? "border-gold/60 ring-2 ring-gold/25 dark:border-gold/50" : "border-slate-200/80 dark:border-slate-800"
+              }`}
+          >
+            <span className={`pointer-events-none absolute -right-10 -top-10 h-32 w-32 rounded-full blur-3xl ${m === "Pune" ? "bg-gold/15" : "bg-lagoon/15"}`} />
+            <div className={HEAD_ROW + " relative"}>
+              <div className="flex items-center gap-2.5">
+                <span className={`grid h-10 w-10 place-items-center rounded-xl shadow-md ${m === "Pune" ? "bg-gradient-to-br from-gold to-gold-dark text-white" : "bg-gradient-to-br from-lagoon to-lagoon/70 text-white"}`}>
+                  <MapPin size={18} />
+                </span>
+                <div>
+                  <h2 className="text-lg font-bold text-slate-800 dark:text-slate-100">{country === "India" ? "India / Pune" : "Dubai"}</h2>
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">{st.clients} clients · {st.visits} site visits</p>
+                </div>
               </div>
-              <Link
-                to="/site-visits"
-                className="text-xs font-bold text-indigo-600 dark:text-indigo-400 hover:underline"
-              >
-                Calendar View
-              </Link>
+              {market === m && <Badge tone="gold">Active market</Badge>}
             </div>
+            <div className="relative mt-4 grid grid-cols-3 gap-3">
+              {[
+                ["Properties", st.properties, "/properties"],
+                ["Projects", st.projects, "/projects"],
+                ["Enquiries", st.enquiries, "/enquiries"],
+                ["New", st.newEnquiries, "/enquiries"],
+                ["Subscribers", st.subscribers, "/subscribers"],
+                ["Leads", st.clients, "/clients"],
+              ].map(([label, value, to]) => (
+                <Link key={label as string} to={to as string} className="group rounded-2xl border border-transparent bg-slate-50 p-3 text-center transition-all duration-300 hover:-translate-y-0.5 hover:border-gold/40 hover:bg-gold/10 dark:bg-slate-800/70 dark:hover:bg-gold/10">
+                  <div className="text-xl font-extrabold text-slate-800 transition-colors group-hover:text-gold-dark dark:text-slate-50 dark:group-hover:text-gold-light">{value as number}</div>
+                  <div className="mt-0.5 text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">{label as string}</div>
+                </Link>
+              ))}
+            </div>
+          </div>
+        ))}
+      </div>
 
-            <div className="mt-4 space-y-3">
-              {mock.upcomingVisits.map((v) => (
-                <div
-                  key={v.id}
-                  className="rounded-2xl border border-slate-100 p-4 hover:border-slate-200 hover:bg-slate-50/50 dark:border-slate-800/80 dark:hover:border-slate-700 dark:hover:bg-slate-800/40 transition-all"
-                >
-                  <div className="flex items-start justify-between gap-3">
-                    <div>
-                      <span className="inline-block rounded-md bg-blue-50 px-2 py-0.5 text-[11px] font-bold text-blue-600 dark:bg-blue-950/60 dark:text-blue-300">
-                        {v.date} · {v.time}
-                      </span>
-                      <h4 className="mt-1.5 font-bold text-slate-800 dark:text-slate-100 text-sm">
-                        {v.clientName}
-                      </h4>
-                      <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                        {v.property}
+      {/* 4. Enquiry charts */}
+      {enq.length === 0 ? (
+        <Card className="p-6">
+          <Empty
+            title="No enquiries yet"
+            text={`Enquiries submitted from the website or added manually will appear here with charts once ${market} has data.`}
+            action={<Link to="/enquiries" className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-ink to-ink-2 px-4 py-2 text-sm font-semibold text-white hover:shadow-lg dark:from-gold dark:to-gold-light dark:text-ink"><Plus size={15} /> Add enquiry</Link>}
+          />
+        </Card>
+      ) : (
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          <div className={CARD + " lg:col-span-2"}>
+            <span className="pointer-events-none absolute -left-10 -top-10 h-36 w-36 rounded-full bg-gold/10 blur-3xl" />
+            <div className="relative flex flex-wrap items-center justify-between gap-3 mb-5">
+              <div>
+                <h2 className={TITLE}><AccentBar />Monthly Enquiry Trend</h2>
+                <p className={SUB + " mt-0.5"}>Enquiries received over the last 6 months in {market}</p>
+              </div>
+              <span className="rounded-full bg-gold/15 px-3 py-1 text-xs font-bold text-gold-dark dark:bg-gold/20 dark:text-gold-light">{enq.length} total</span>
+            </div>
+            <div className="relative h-64 w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <AreaChart data={monthData} margin={{ top: 8, right: 8, left: -18, bottom: 0 }}>
+                  <defs>
+                    <linearGradient id="colorEnq" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#B8903A" stopOpacity={0.5} />
+                      <stop offset="95%" stopColor="#B8903A" stopOpacity={0} />
+                    </linearGradient>
+                  </defs>
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgba(148, 163, 184, 0.25)" />
+                  <XAxis dataKey="month" stroke="#94A3B8" fontSize={12} tickLine={false} axisLine={false} />
+                  <YAxis stroke="#94A3B8" fontSize={12} tickLine={false} axisLine={false} allowDecimals={false} />
+                  <Tooltip {...chartTooltip} />
+                  <Area type="monotone" dataKey="count" name="Enquiries" stroke="#B8903A" strokeWidth={3} fillOpacity={1} fill="url(#colorEnq)" dot={{ r: 3, fill: "#B8903A", strokeWidth: 0 }} activeDot={{ r: 5 }} />
+                </AreaChart>
+              </ResponsiveContainer>
+            </div>
+          </div>
+
+          <div className={CARD}>
+            <span className="pointer-events-none absolute -right-10 -top-10 h-32 w-32 rounded-full bg-lagoon/10 blur-3xl" />
+            <h2 className={TITLE + " relative"}><AccentBar />Pipeline Status</h2>
+            <p className={SUB + " relative mt-0.5 mb-4"}>Current stage of every {market} enquiry</p>
+            <div className="relative h-56 w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={statusData} margin={{ top: 8, right: 8, left: -22, bottom: 0 }}>
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgba(148, 163, 184, 0.25)" />
+                  <XAxis dataKey="name" stroke="#94A3B8" fontSize={11} tickLine={false} axisLine={false} />
+                  <YAxis stroke="#94A3B8" fontSize={11} tickLine={false} axisLine={false} allowDecimals={false} />
+                  <Tooltip {...chartTooltip} cursor={{ fill: "rgba(184, 144, 58, 0.1)" }} />
+                  <Bar dataKey="count" name="Enquiries" radius={[8, 8, 0, 0]}>
+                    {statusData.map((_, i) => (
+                      <Cell key={i} fill={CHART_COLORS[i % CHART_COLORS.length]} />
+                    ))}
+                  </Bar>
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+            {sourceData.length > 1 && (
+              <div className="relative mt-3 border-t border-slate-100 pt-3 dark:border-slate-800">
+                <p className="mb-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">By source</p>
+                <div className="flex flex-wrap gap-1.5">
+                  {sourceData.map((s0, i) => (
+                    <span key={s0.name} className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
+                      <span className="h-2 w-2 rounded-full" style={{ backgroundColor: CHART_COLORS[i % CHART_COLORS.length] }} />
+                      {s0.name} · {s0.count}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* 5. Recent enquiries + Recent activities */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <div className={CARD}>
+          <div className={HEAD_ROW}>
+            <h2 className={TITLE}><AccentBar />Recent Enquiries</h2>
+            <Link to="/enquiries" className={LINK_GOLD + " flex items-center gap-1"}>View all <ArrowRight size={13} /></Link>
+          </div>
+          {enq.length === 0 ? (
+            <p className="py-8 text-center text-sm text-slate-500 dark:text-slate-400">No enquiries in {market} yet.</p>
+          ) : (
+            <div className="mt-2 divide-y divide-slate-100 dark:divide-slate-800/60">
+              {enq.slice(0, 6).map((e) => (
+                <div key={e.id} className="-mx-2 flex items-center justify-between gap-3 rounded-xl px-2 py-3 transition-colors hover:bg-slate-50 dark:hover:bg-slate-800/50">
+                  <div className="flex min-w-0 items-center gap-3">
+                    <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-gold/20 to-gold/5 text-xs font-extrabold text-gold-dark dark:text-gold-light">
+                      {String(e.name || "?").trim().charAt(0).toUpperCase()}
+                    </span>
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-bold text-slate-800 dark:text-slate-100">{e.name}</p>
+                      <p className="truncate text-xs text-slate-500 dark:text-slate-400">
+                        {e.type || "Enquiry"}{e.property ? ` · ${e.property}` : ""} · {e.email || e.phone || "no contact"}
                       </p>
                     </div>
-                    <span
-                      className={`rounded-full px-2.5 py-0.5 text-xs font-bold ${v.status === "Confirmed"
-                          ? "bg-emerald-50 text-emerald-600 dark:bg-emerald-950 dark:text-emerald-400"
-                          : "bg-amber-50 text-amber-600 dark:bg-amber-950 dark:text-amber-400"
-                        }`}
-                    >
-                      {v.status}
-                    </span>
                   </div>
-
-                  <div className="mt-2.5 pt-2 border-t border-slate-100 dark:border-slate-800/60 flex items-center justify-between text-xs text-slate-400">
-                    <span>Advisor: <strong className="text-slate-700 dark:text-slate-300">{v.agent}</strong></span>
-                    <span>{v.clientPhone}</span>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <Badge tone={STATUS_TONES[e.status] ?? "gray"}>{e.status}</Badge>
+                    <span className="hidden sm:inline text-[11px] text-slate-500 dark:text-slate-400">{timeAgo(e.createdAt)}</span>
                   </div>
                 </div>
               ))}
             </div>
-          </div>
-
-          <div className="mt-4 pt-3 text-center border-t border-slate-100 dark:border-slate-800">
-            <Link
-              to="/site-visits"
-              className="text-xs font-semibold text-slate-500 hover:text-indigo-600 dark:hover:text-indigo-400"
-            >
-              + Schedule a new client walkthrough
-            </Link>
-          </div>
+          )}
         </div>
 
-        {/* Recent Activity Audit Feed */}
-        <div className="rounded-3xl border border-slate-200/80 bg-white p-6 shadow-card dark:border-slate-800 dark:bg-slate-900 flex flex-col justify-between">
-          <div>
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
-              <div className="flex items-center gap-2">
-                <Sparkles size={18} className="text-amber-500" />
-                <h2 className="text-xl font-bold text-slate-800 dark:text-slate-100 font-sans">
-                  Recent Team Activities & Audit Log
-                </h2>
-              </div>
-              <span className="text-xs font-semibold text-slate-400">Live feed</span>
-            </div>
-
-            <div className="mt-4 divide-y divide-slate-100 dark:divide-slate-800/60">
-              {mock.activities.map((act) => (
-                <div key={act.id} className="py-3 flex items-start gap-3 text-sm">
-                  <span className="grid h-8 w-8 shrink-0 place-items-center rounded-xl bg-purple-50 text-xs font-bold text-purple-600 dark:bg-purple-950 dark:text-purple-300">
-                    {act.agentAvatar}
+        <div className={CARD}>
+          <div className={HEAD_ROW}>
+            <h2 className={TITLE}><AccentBar />Recent Activities</h2>
+            <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">Audit feed</span>
+          </div>
+          {activities.length === 0 ? (
+            <p className="py-8 text-center text-sm text-slate-500 dark:text-slate-400">Activities appear here as records are created or changed.</p>
+          ) : (
+            <div className="mt-2 divide-y divide-slate-100 dark:divide-slate-800/60">
+              {activities.slice(0, 7).map((a) => (
+                <div key={a.id} className="-mx-2 flex items-start gap-3 rounded-xl px-2 py-2.5 text-sm transition-colors hover:bg-slate-50 dark:hover:bg-slate-800/50">
+                  <span className="grid h-8 w-8 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-gold/25 to-gold/5 text-[11px] font-bold text-gold-dark dark:text-gold-light">
+                    {String(a.actor || "A").split(" ").map((w: string) => w[0]).slice(0, 2).join("").toUpperCase()}
                   </span>
-                  <div className="flex-1 min-w-0">
-                    <p className="text-xs text-slate-600 dark:text-slate-300 leading-snug">
-                      <strong className="text-slate-900 dark:text-white font-bold">
-                        {act.agent}
-                      </strong>{" "}
-                      {act.action}{" "}
-                      <span className="font-semibold text-indigo-600 dark:text-indigo-400">
-                        {act.target}
-                      </span>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs leading-snug text-slate-600 dark:text-slate-300">
+                      <strong className="font-bold text-slate-900 dark:text-white">{a.actor}</strong> {a.action}{" "}
+                      <span className="font-semibold text-gold-dark dark:text-gold-light">{a.target}</span>
                     </p>
-                    <span className="text-[11px] text-slate-400 mt-0.5 block">{act.time}</span>
+                    <span className="mt-0.5 block text-[11px] text-slate-500 dark:text-slate-400">{timeAgo(a.createdAt)}</span>
                   </div>
                 </div>
               ))}
             </div>
-          </div>
+          )}
+        </div>
+      </div>
 
-          {/* Quick To-Dos Drawer Inside Card */}
-          <div className="mt-4 rounded-2xl bg-slate-50 p-4 dark:bg-slate-800/50">
-            <div className="flex items-center justify-between mb-2">
-              <span className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
-                Personal Task Checklist ({realTasks.length})
-              </span>
-              <span className="text-xs text-slate-400">
-                {realTasks.filter((t) => t.done).length} completed
-              </span>
+      {/* 6. Upcoming visits + Quick actions + Tasks */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <div className={CARD}>
+          <div className={HEAD_ROW}>
+            <h2 className={TITLE_SM}><AccentBar />Upcoming Site Visits</h2>
+            <Link to="/site-visits" className={LINK_GOLD}>Calendar</Link>
+          </div>
+          {upcomingVisits.length === 0 ? (
+            <p className="py-6 text-center text-sm text-slate-500 dark:text-slate-400">No upcoming visits scheduled.</p>
+          ) : (
+            <div className="mt-3 space-y-2.5">
+              {upcomingVisits.map((v) => (
+                <div key={v.id} className="rounded-2xl border border-slate-100 bg-slate-50/50 p-3.5 transition-all duration-300 hover:-translate-y-0.5 hover:border-gold/40 hover:shadow-md dark:border-slate-800/80 dark:bg-slate-800/40">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <span className="inline-block rounded-md bg-ink/10 px-2 py-0.5 text-[11px] font-bold text-ink dark:bg-gold/20 dark:text-gold-light">{fmtDate(v.date)} · {v.time}</span>
+                      <h4 className="mt-1.5 truncate text-sm font-bold text-slate-800 dark:text-slate-100">{v.client}</h4>
+                      <p className="truncate text-xs text-slate-600 dark:text-slate-400">{v.property}</p>
+                    </div>
+                  </div>
+                  <div className="mt-2.5 flex items-center justify-between border-t border-slate-100 pt-2 text-[11px] text-slate-500 dark:border-slate-800/60 dark:text-slate-400">
+                    <span>Advisor: <strong className="text-slate-700 dark:text-slate-200">{v.agent || "—"}</strong></span>
+                    <span>{v.phone}</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className={CARD}>
+          <div className="pb-3 border-b border-slate-100 dark:border-slate-800">
+            <h2 className={TITLE_SM}><AccentBar />Quick Actions</h2>
+          </div>
+          <div className="mt-3.5 grid grid-cols-2 gap-3">
+            {[
+              { to: "/properties", label: "Add Property", Icon: Plus },
+              { to: "/projects", label: "Add Project", Icon: Building2 },
+              { to: "/enquiries", label: "View Enquiries", Icon: Inbox },
+              { to: "/subscribers", label: "Subscribers", Icon: Mail },
+              { to: "/clients", label: "Leads", Icon: Users },
+              { to: "/media", label: "Media Library", Icon: Sparkles },
+            ].map(({ to, label, Icon }) => (
+              <Link key={label} to={to} className="group flex flex-col items-center justify-center rounded-2xl border border-transparent bg-slate-50 p-3 text-center text-xs font-semibold text-slate-700 transition-all duration-300 hover:-translate-y-0.5 hover:border-gold/40 hover:bg-gold/10 hover:text-gold-dark dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-gold/10 dark:hover:text-gold-light">
+                <span className="mb-1.5 grid h-8 w-8 place-items-center rounded-xl bg-white text-gold shadow-sm transition-transform group-hover:scale-110 dark:bg-slate-700">
+                  <Icon size={16} />
+                </span>
+                <span>{label}</span>
+              </Link>
+            ))}
+          </div>
+          <div className="mt-4 rounded-2xl border border-slate-100 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-800/50">
+            <div className="mb-2 flex items-center justify-between">
+              <span className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-200">My Tasks ({tasks.filter((t) => !t.done).length} open)</span>
+              <span className="text-xs text-slate-500 dark:text-slate-400">{tasks.filter((t) => t.done).length} done</span>
             </div>
             <form onSubmit={addTask} className="flex gap-2">
               <input
                 type="text"
-                placeholder="Add urgent action item..."
+                placeholder="Add urgent action item…"
                 value={taskText}
                 onChange={(e) => setTaskText(e.target.value)}
-                className="flex-1 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-800 placeholder-slate-400 focus:outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                className="flex-1 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-800 placeholder-slate-400 focus:border-gold focus:outline-none focus:ring-2 focus:ring-gold/20 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:placeholder-slate-500"
               />
-              <button
-                type="submit"
-                className="grid h-8 w-8 place-items-center rounded-xl bg-indigo-600 text-white hover:bg-indigo-700"
-              >
+              <button type="submit" className="grid h-8 w-8 place-items-center rounded-xl bg-gradient-to-br from-ink to-ink-2 text-white transition-transform hover:scale-105 dark:from-gold dark:to-gold-light dark:text-ink" aria-label="Add task">
                 <Plus size={16} />
               </button>
             </form>
+            {tasks.length > 0 && (
+              <ul className="mt-3 space-y-1.5">
+                {tasks.slice(0, 4).map((t) => (
+                  <li key={t.id} className="flex items-center gap-2 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => toggleTask(t)}
+                      aria-label={t.done ? "Mark as open" : "Mark as done"}
+                      className={`grid h-4 w-4 shrink-0 place-items-center rounded border text-[10px] ${t.done ? "border-leaf bg-leaf text-white" : "border-slate-300 bg-white dark:border-slate-500 dark:bg-slate-900"}`}
+                    >
+                      {t.done ? "✓" : ""}
+                    </button>
+                    <span className={t.done ? "text-slate-400 line-through dark:text-slate-500" : "text-slate-700 dark:text-slate-200"}>{t.title}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </div>
+
+        <div className={CARD}>
+          <div className="pb-3 border-b border-slate-100 dark:border-slate-800">
+            <h2 className={TITLE_SM}><AccentBar />Pipeline Snapshot</h2>
+            <p className={SUB + " mt-0.5"}>{market} enquiry stages</p>
+          </div>
+          <div className="mt-4 space-y-3.5">
+            {statusData.map((step, i) => {
+              const pct = enq.length ? Math.round((step.count / enq.length) * 100) : 0;
+              return (
+                <div key={step.name}>
+                  <div className="mb-1 flex justify-between text-xs font-semibold">
+                    <span className="text-slate-700 dark:text-slate-200">{step.name}</span>
+                    <span className="text-slate-500 dark:text-slate-400">{step.count} ({pct}%)</span>
+                  </div>
+                  <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+                    <div className="h-full rounded-full shadow-sm transition-all duration-700" style={{ width: `${pct}%`, backgroundColor: CHART_COLORS[i % CHART_COLORS.length] }} />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+          <div className="mt-5 flex items-center justify-between rounded-2xl bg-leaf/10 px-4 py-3 text-xs text-slate-600 dark:bg-leaf/15 dark:text-slate-300">
+            <span>Contacted or later</span>
+            <strong className="text-sm font-bold text-leaf">
+              {enq.length ? Math.round((enq.filter((e) => e.status !== "New").length / enq.length) * 100) : 0}%
+            </strong>
+          </div>
+          <div className="mt-3 text-[11px] text-slate-500 dark:text-slate-400">
+            Last updated {fmtDateTime(new Date().toISOString())}
           </div>
         </div>
       </div>

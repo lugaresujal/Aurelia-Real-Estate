@@ -7,12 +7,22 @@ import { CtaBanner } from '@/components/CtaBanner';
 import { MortgageCalculator } from '@/components/MortgageCalculator';
 import { getInvestCards } from '@/data/invest';
 import { useLocationContext } from '@/contexts/LocationContext';
+import { useSiteContent } from '@/contexts/SiteContentContext';
 
 const ICONS = { TrendingUp, Globe, ShieldCheck };
 
 export default function Invest() {
   const { market, isPune } = useLocationContext();
-  const cards = getInvestCards(market);
+  const { getPageSection } = useSiteContent();
+  const page = getPageSection('invest', market);
+  const cards =
+    page?.items && page.items.length
+      ? page.items.map((it) => [
+          it.title || '',
+          it.description || '',
+          ((it.icon && it.icon in ICONS ? it.icon : 'TrendingUp') as keyof typeof ICONS),
+        ] as const)
+      : getInvestCards(market);
 
   return (
     <>

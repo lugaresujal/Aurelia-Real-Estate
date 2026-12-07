@@ -1,8 +1,8 @@
 import React from 'react';
-import { getDevelopers } from '@/data/developers';
 import { DeveloperLogo } from '@/components/DeveloperLogo';
 import { Reveal } from '@/components/ui/Reveal';
 import { useLocationContext } from '@/contexts/LocationContext';
+import { useSiteContent } from '@/contexts/SiteContentContext';
 
 // Pune (India) official developer brand logos
 import godrejPropertiesLogo from '@/assets/developer-partners/godrej-properties.svg';
@@ -105,6 +105,7 @@ const STYLES = `
 
 export default function DevelopersMarquee() {
   const { market, isPune } = useLocationContext();
+  const { getDevelopers } = useSiteContent();
   const devs = getDevelopers(market);
   const logoMap = isPune ? PUNE_DEVELOPER_LOGOS : DUBAI_DEVELOPER_LOGOS;
 
@@ -116,7 +117,7 @@ export default function DevelopersMarquee() {
         <div className="mq">
           <div className="mq-t">
             {[...devs, ...devs].map((d, k) => {
-              const src = logoMap[d.n];
+              const src = !d.l || d.l.startsWith('d-') ? logoMap[d.n] : '';
               return src ? (
                 <img key={k} src={src} alt={d.n} title={d.n} />
               ) : (

@@ -15,6 +15,7 @@ import { getNav } from '@/data/navigation';
 import { SITE } from '@/data/site';
 import { useSaved } from '@/contexts/SavedContext';
 import { useLocationContext } from '@/contexts/LocationContext';
+import { useSiteContent } from '@/contexts/SiteContentContext';
 import { useScrolled } from '@/hooks/useScrolled';
 import { useIsMobile } from '@/hooks/use-mobile';
 import CountrySelector from '@/components/layout/CountrySelector';
@@ -27,6 +28,7 @@ const LOGO_SHIFT = 8;
 export default function Header() {
   const { saved } = useSaved();
   const { market, locationInfo } = useLocationContext();
+  const { loaded, getProjects } = useSiteContent();
   const { pathname, search } = useLocation();
   const sc = useScrolled();
   const isMobile = useIsMobile();
@@ -35,7 +37,23 @@ export default function Header() {
   const [hid, setHid] = useState(false);
   const [pad, setPad] = useState<{ l: number; r: number } | null>(null);
   const home = pathname === '/';
-  const navItems = getNav(market);
+  const baseNav = getNav(market);
+  const navItems = loaded.projects
+    ? baseNav.map(([t, to, sub], idx) =>
+        idx === 0
+          ? [
+              t,
+              to,
+              [
+                ...getProjects(market)
+                  .slice(0, 5)
+                  .map((p) => [p.name, '/exclusive-projects/' + p.id] as [string, string]),
+                [market === 'Pune' ? 'View All Pune Projects' : 'View All Dubai Projects', '/exclusive-projects'] as [string, string],
+              ],
+            ] as [string, string, [string, string][]]
+          : [t, to, sub] as [string, string, [string, string][]]
+      )
+    : baseNav;
 
   // Close every menu after a link is clicked (CSS :hover/:focus-within would otherwise keep the dropdown open).
   const closeMenus = () => {

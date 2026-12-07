@@ -17,6 +17,11 @@ require("dotenv").config();
 process.env.SMTP_USER = "";
 process.env.SMTP_PASS = "";
 
+// Tests must NEVER read/save database settings — force the env-based config
+// so recipient assertions stay deterministic even when a settings document
+// exists in MongoDB.
+process.env.AURELIA_SETTINGS_DISABLE = "1";
+
 const assert = require("assert");
 const path = require("path");
 const { spawn } = require("child_process");
@@ -26,7 +31,16 @@ const {
   buildSubject,
   buildRows,
   buildHtml,
+  buildConfirmation,
 } = require("../src/services/enquiryEmail");
+
+const {
+  validateName,
+  validateEmail,
+  validatePhone,
+  validateMessage,
+  validateEnquiry,
+} = require("../src/lib/validateEnquiry");
 
 let passed = 0;
 let failed = 0;
@@ -82,6 +96,7 @@ function startServer(port, env = {}) {
       ENQUIRY_RATE_LIMIT: "100",
       SMTP_USER: "", // dev transport — never send real email from tests
       SMTP_PASS: "",
+      AURELIA_SETTINGS_DISABLE: "1", // env-only routing — never touch settings
       ...env,
     },
     stdio: ["ignore", "pipe", "pipe"],
@@ -91,7 +106,7 @@ function startServer(port, env = {}) {
   return child;
 }
 
-async function waitForServer(port, attempts = 40) {
+async function waitForServer(port, attempts = 130) {
   for (let i = 0; i < attempts; i += 1) {
     try {
       const res = await fetch(`http://localhost:${port}/health`);
@@ -307,6 +322,195 @@ async function main() {
     assert.strictEqual(result.to, INDIA_DEFAULT);
     assert.strictEqual(result.subject, "New Dubai Property Enquiry – Aurelia Website");
     assert.strictEqual(result.typeLabel, "Property Enquiry");
+  });
+
+  await test("customer confirmation email is built with country + type", () => {
+    const confirmation = buildConfirmation({
+      type: "contact",
+      market: "Pune",
+      country: "India",
+      customerName: "Rahul Sharma",
+      propertyOrProject: "Godrej River Crest (Baner, Pune)",
+    });
+    assert.ok(confirmation.subject.includes("Thank you"));
+    assert.ok(confirmation.html.includes("India"));
+    assert.ok(confirmation.html.includes("Contact Enquiry"));
+    assert.ok(confirmation.html.includes("Rahul Sharma"));
+    assert.ok(confirmation.html.includes("Godrej River Crest"));
+    assert.ok(confirmation.text.includes("Contact Enquiry"));
+  });
+
+  await test("preferred visit date/time is rendered when provided", () => {
+    const { rows } = buildRows({
+      type: "schedule-visit",
+      market: "Pune",
+      country: "India",
+      propertyOrProject: "Godrej River Crest (Baner, Pune)",
+      fields: {
+        "Full name": "Rahul Sharma",
+        Email: "rahul@example.com",
+        Mobile: "+91 98765 43210",
+        "Preferred visit date": "2026-12-10",
+        "Preferred visit time": "11:30 AM",
+      },
+    });
+    const html = buildHtml(buildSubject({ type: "schedule-visit", country: "India" }), rows);
+    assert.ok(html.includes("Preferred Visit Date / Time"));
+    assert.ok(html.includes("2026-12-10 at 11:30 AM"));
+    assert.ok(html.includes("Schedule a Visit"));
+  });
+
+  // ------------------------------------------------- field validation rules
+  await test("name validation accepts real names", () => {
+    assert.strictEqual(validateName("Rahul Sharma"), "");
+    assert.strictEqual(validateName("Sara Al-Maktoum"), "");
+    assert.strictEqual(validateName("  Vikram   Patil  "), "");
+  });
+
+  await test("name validation rejects empty, whitespace and dummy names", () => {
+    assert.notStrictEqual(validateName(""), "");
+    assert.notStrictEqual(validateName("   "), "");
+    assert.notStrictEqual(validateName("a"), "");
+    assert.notStrictEqual(validateName("test"), "");
+    assert.notStrictEqual(validateName("abc"), "");
+    assert.notStrictEqual(validateName("asdf"), "");
+    assert.notStrictEqual(validateName("12345"), "");
+    assert.notStrictEqual(validateName("aaaa"), "");
+    assert.notStrictEqual(validateName("Rahul123"), "");
+    assert.notStrictEqual(validateName("Test User"), "");
+    assert.notStrictEqual(validateName("Dummy Name"), "");
+    assert.notStrictEqual(validateName("x".repeat(81)), "");
+  });
+
+  await test("email validation accepts real formats and rejects fake ones", () => {
+    assert.strictEqual(validateEmail("rahul@example.com"), "");
+    assert.strictEqual(validateEmail("  rahul@example.com  "), "");
+    assert.notStrictEqual(validateEmail(""), "");
+    assert.notStrictEqual(validateEmail("not-an-email"), "");
+    assert.notStrictEqual(validateEmail("a@b"), "");
+    assert.notStrictEqual(validateEmail("a@b.c"), "");
+    assert.notStrictEqual(validateEmail("test@test.com"), "");
+    assert.notStrictEqual(validateEmail("fake@gmail.com"), "");
+    assert.notStrictEqual(validateEmail("asdf@qwerty.com"), "");
+    assert.notStrictEqual(validateEmail("two..dots@example.com"), "");
+    assert.notStrictEqual(validateEmail("space in@example.com"), "");
+  });
+
+  await test("mobile validation accepts Indian and international numbers", () => {
+    assert.strictEqual(validatePhone("+91 98765 43210"), "");
+    assert.strictEqual(validatePhone("9822012345"), "");
+    assert.strictEqual(validatePhone("+971 50 1234567"), "");
+    assert.strictEqual(validatePhone("+971529998888"), "");
+    assert.strictEqual(validatePhone("9765432101"), "");
+    assert.strictEqual(validatePhone("+1 (415) 555-2671"), "");
+    assert.strictEqual(validatePhone("+44 7700 900077"), "");
+    assert.strictEqual(validatePhone("+966 50 123 4567"), "");
+    assert.strictEqual(validatePhone("+65 9123 4567"), "");
+    assert.strictEqual(validatePhone("98765 43210", { countryCode: "+91" }), "");
+    assert.strictEqual(validatePhone("50 123 4567", { countryCode: "+971" }), "");
+  });
+
+  await test("mobile validation rejects dummy and invalid numbers", () => {
+    assert.notStrictEqual(validatePhone(""), "");
+    assert.notStrictEqual(validatePhone("0000000000"), "");
+    assert.notStrictEqual(validatePhone("9999999999"), "");
+    assert.notStrictEqual(validatePhone("1111111111"), "");
+    assert.notStrictEqual(validatePhone("1234567890"), "");
+    assert.notStrictEqual(validatePhone("+91 9999999999"), "");
+    assert.notStrictEqual(validatePhone("+91 0000000000"), "");
+    assert.notStrictEqual(validatePhone("+91 1234567890"), "");
+    assert.notStrictEqual(validatePhone("+971 50 0000000"), "");
+    assert.notStrictEqual(validatePhone("+91 12345"), "");
+    assert.notStrictEqual(validatePhone("+971 1234"), "");
+    assert.notStrictEqual(validatePhone("+971 5012345"), "");
+    assert.notStrictEqual(validatePhone("+966 5012345"), "");
+    assert.notStrictEqual(validatePhone("9999999999", { countryCode: "+91" }), "");
+    assert.notStrictEqual(validatePhone("abcdefghij"), "");
+    assert.notStrictEqual(validatePhone("98765#4321"), "");
+    assert.notStrictEqual(validatePhone("12345"), "");
+    assert.notStrictEqual(validatePhone("+09123456789"), "");
+  });
+
+  await test("message validation enforces length limits", () => {
+    assert.strictEqual(validateMessage("Interested in a 3 BHK in Baner."), "");
+    assert.notStrictEqual(validateMessage(""), "");
+    assert.notStrictEqual(validateMessage("    "), "");
+    assert.notStrictEqual(validateMessage("hi"), "");
+    assert.notStrictEqual(validateMessage("x".repeat(2001)), "");
+  });
+
+  await test("validateEnquiry enforces required fields per form type", () => {
+    const base = {
+      "First name": "Rahul",
+      "Last name": "Sharma",
+      Email: "rahul@example.com",
+      Mobile: "+91 98765 43210",
+      Message: "Interested in 3 BHK in Baner.",
+    };
+
+    assert.strictEqual(validateEnquiry({ type: "contact", fields: base }), "");
+
+    const noMobile = { ...base };
+    delete noMobile.Mobile;
+    assert.ok(/mobile number/i.test(validateEnquiry({ type: "contact", fields: noMobile })));
+
+    const noName = { ...base };
+    delete noName["First name"];
+    delete noName["Last name"];
+    assert.ok(/name/i.test(validateEnquiry({ type: "contact", fields: noName })));
+
+    const noMessage = { ...base };
+    delete noMessage.Message;
+    assert.ok(/message/i.test(validateEnquiry({ type: "contact", fields: noMessage })));
+
+    assert.notStrictEqual(
+      validateEnquiry({ type: "contact", fields: { ...base, Email: "bad" } }),
+      "",
+    );
+  });
+
+  await test("validateEnquiry checks list-property and career specific fields", () => {
+    const listFields = {
+      "I want to": "Sell my property",
+      "I am a": "Property owner",
+      "First name": "Suresh",
+      "Last name": "Joshi",
+      Email: "suresh@example.com",
+      Mobile: "9860011223",
+      "Property location": "Koregaon Park, Pune",
+      "Property type": "Villa",
+    };
+    assert.strictEqual(
+      validateEnquiry({ type: "list-property", fields: listFields }),
+      "",
+    );
+
+    const missingType = { ...listFields };
+    delete missingType["Property type"];
+    assert.ok(
+      /Property type/i.test(
+        validateEnquiry({ type: "list-property", fields: missingType }),
+      ),
+    );
+
+    const careerFields = {
+      "First name": "Neha",
+      "Last name": "Kulkarni",
+      Email: "neha@example.com",
+      Mobile: "9765432101",
+      "Role you’re applying for": "Property Consultant",
+      "Tell us about yourself": "5 years in real estate sales.",
+    };
+    assert.strictEqual(
+      validateEnquiry({ type: "career", fields: careerFields }),
+      "",
+    );
+
+    const careerNoRole = { ...careerFields };
+    delete careerNoRole["Role you’re applying for"];
+    assert.ok(
+      /Role/i.test(validateEnquiry({ type: "career", fields: careerNoRole })),
+    );
   });
 
   // ------------------------------------------------------------- API tests
@@ -564,6 +768,130 @@ async function main() {
     await test("unknown route returns 404", async () => {
       const res = await fetch("http://localhost:5099/does-not-exist");
       assert.strictEqual(res.status, 404);
+    });
+
+    await test("dummy mobile number is rejected (400)", async () => {
+      const { status, body } = await post(5099, "/enquiries", {
+        ...PUNE_ENQUIRY,
+        Mobile: "0000000000",
+        at: new Date().toISOString(),
+      });
+      assert.strictEqual(status, 400);
+      assert.strictEqual(body.success, false);
+      assert.ok(/real mobile number/i.test(body.message));
+    });
+
+    await test("letters in the mobile number are rejected (400)", async () => {
+      const { status, body } = await post(5099, "/enquiries", {
+        ...PUNE_ENQUIRY,
+        Mobile: "call-me-please",
+        at: new Date().toISOString(),
+      });
+      assert.strictEqual(status, 400);
+      assert.ok(/digits only/i.test(body.message));
+    });
+
+    await test("whitespace-only name is rejected (400)", async () => {
+      const { status, body } = await post(5099, "/enquiries", {
+        type: "contact",
+        market: "Pune",
+        country: "India",
+        "First name": "   ",
+        "Last name": "   ",
+        Email: "rahul@example.com",
+        Mobile: "+91 98765 43210",
+        Message: "Please share details of flats in Baner.",
+        at: new Date().toISOString(),
+      });
+      assert.strictEqual(status, 400);
+      assert.ok(/name/i.test(body.message));
+    });
+
+    await test("dummy name is rejected (400)", async () => {
+      const { status, body } = await post(5099, "/enquiries", {
+        type: "contact",
+        market: "Pune",
+        country: "India",
+        "First name": "test",
+        "Last name": "user",
+        Email: "rahul@example.com",
+        Mobile: "+91 98765 43210",
+        Message: "Please share details of flats in Baner.",
+        at: new Date().toISOString(),
+      });
+      assert.strictEqual(status, 400);
+      assert.ok(/real/i.test(body.message));
+    });
+
+    await test("missing required mobile is rejected (400)", async () => {
+      const { status, body } = await post(5099, "/enquiries", {
+        type: "contact",
+        market: "Pune",
+        country: "India",
+        "First name": "Priya",
+        "Last name": "Deshmukh",
+        Email: "priya@example.com",
+        Message: "Looking for a 2 BHK in Wakad.",
+        at: new Date().toISOString(),
+      });
+      assert.strictEqual(status, 400);
+      assert.ok(/mobile number/i.test(body.message));
+    });
+
+    await test("missing required message is rejected (400)", async () => {
+      const { status, body } = await post(5099, "/enquiries", {
+        type: "project",
+        market: "Dubai",
+        country: "Dubai",
+        "Full name": "Omar Hassan",
+        Email: "omar@example.com",
+        Mobile: "+971 52 999 8888",
+        at: new Date().toISOString(),
+      });
+      assert.strictEqual(status, 400);
+      assert.ok(/message/i.test(body.message));
+    });
+
+    await test("list-property without a property type is rejected (400)", async () => {
+      const { status, body } = await post(5099, "/enquiries", {
+        type: "list-property",
+        market: "Pune",
+        country: "India",
+        "I want to": "Sell my property",
+        "I am a": "Property owner",
+        "First name": "Ravi",
+        "Last name": "Kulkarni",
+        Email: "ravi@example.com",
+        Mobile: "9860011224",
+        "Property location": "Baner, Pune",
+        at: new Date().toISOString(),
+      });
+      assert.strictEqual(status, 400);
+      assert.ok(/Property type/i.test(body.message));
+    });
+
+    await test("identical repeated submission does not send a second email", async () => {
+      const payload = {
+        type: "contact",
+        market: "Pune",
+        country: "India",
+        "First name": "Duplicate",
+        "Last name": "Checker",
+        Email: "duplicate.checker@example.com",
+        Mobile: "+91 91234 56780",
+        Message: "Duplicate submission guard check for the enquiry API.",
+        at: new Date().toISOString(),
+      };
+      const first = await post(5099, "/enquiries", payload);
+      const second = await post(5099, "/enquiries", {
+        ...payload,
+        at: new Date().toISOString(),
+      });
+      assert.strictEqual(first.status, 200);
+      assert.strictEqual(second.status, 200);
+      assert.notStrictEqual(first.body.duplicate, true);
+      assert.strictEqual(second.body.duplicate, true);
+      assert.strictEqual(second.body.email.to, first.body.email.to);
     });
   } finally {
     server.kill();

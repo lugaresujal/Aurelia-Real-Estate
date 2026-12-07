@@ -10,14 +10,13 @@ import { Breadcrumbs } from '@/components/ui/Breadcrumbs';
 import { SectionHead } from '@/components/ui/SectionHead';
 import { FloorPlan } from '@/components/FloorPlan';
 import { EnquiryForm } from '@/components/EnquiryForm';
-import { getProject } from '@/api/api';
-import { projects } from '@/data/projects';
+import { startPrice, unit } from '@/lib/format';
+import { useLocationContext } from '@/contexts/LocationContext';
+import { useSiteContent } from '@/contexts/SiteContentContext';
 import { PAYMENT_PLANS } from '@/data/paymentPlans';
 import { ENQUIRY_FIELDS } from '@/data/forms';
 import { SITE } from '@/data/site';
 import { A } from '@/lib/assets';
-import { startPrice, unit } from '@/lib/format';
-import { useLocationContext } from '@/contexts/LocationContext';
 import BurjBinghattiJacobCoResidences from '@/assets/images/burj-binghatti-jacob-co-2.png';
 import BurjBinghattiJacobCoResidences3 from '@/assets/images/burj-binghatti-jacob-co-3.png';
 import BurjBinghattiJacobCoResidences4 from '@/assets/images/burj-binghatti-jacob-co-4.png';
@@ -442,9 +441,14 @@ function ProjectGallery({
   videos?: unknown[];
   alt: string;
 }) {
-  const rawPhotos: Media[] = (rawImgs || []).map((s) => ({ kind: 'img', src: s, thumb: s }));
-  const basePhotos: Media[] = (imgs || []).map((s) => ({ kind: 'img', src: A(s), thumb: A(s) }));
-  const photos: Media[] = [...rawPhotos, ...basePhotos];
+  const rawPhotos: Media[] = (rawImgs || []).filter(Boolean).map((s) => ({ kind: 'img', src: s, thumb: s }));
+  const basePhotos: Media[] = (imgs || []).map((s) => ({ kind: 'img', src: A(s), thumb: A(s) })).filter((m) => Boolean(m.src));
+  const seenSrc = new Set<string>();
+  const photos: Media[] = [...rawPhotos, ...basePhotos].filter((m) => {
+    if (seenSrc.has(m.src)) return false;
+    seenSrc.add(m.src);
+    return true;
+  });
   const vids: Media[] = (videos || []).map(toVideo).filter(Boolean) as Media[];
 
   const [tab, setTab] = useState<'photos' | 'videos'>('photos');
@@ -587,13 +591,15 @@ function ProjectGallery({
 export default function ProjectDetail() {
   const { id = '' } = useParams();
   const { market } = useLocationContext();
+  const { getProjects } = useSiteContent();
   const navigate = useNavigate();
+  const projects = getProjects();
 
   // Find project strictly belonging to the currently active market
-  const exact = useMemo(() => projects.find((proj) => proj.id === id && proj.market === market), [id, market]);
+  const exact = useMemo(() => projects.find((proj) => proj.id === id && proj.market === market), [projects, id, market]);
 
   // If not found in active market, check if this ID belongs to the previous market to find an equivalent
-  const prevP = useMemo(() => (!exact ? projects.find((proj) => proj.id === id) : undefined), [exact, id]);
+  const prevP = useMemo(() => (!exact ? projects.find((proj) => proj.id === id) : undefined), [projects, exact, id]);
 
   const equivP = useMemo(() => {
     if (!prevP) return undefined;
@@ -607,7 +613,7 @@ export default function ProjectDetail() {
       targetProjects.find((proj) => proj.category === prevP.category) ||
       targetProjects[0]
     );
-  }, [prevP, market]);
+  }, [projects, prevP, market]);
 
   const p = exact || equivP;
 
@@ -942,6 +948,7 @@ export default function ProjectDetail() {
         </div>
         <div className="card">
           <EnquiryForm
+            key={p.id}
             type="project"
             btn="Send enquiry"
             init={`Hi, please send me more details on ${p.name} in ${p.loc}.`}

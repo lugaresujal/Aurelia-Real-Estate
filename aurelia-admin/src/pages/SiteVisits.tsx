@@ -3,8 +3,8 @@ import CrudPage, { cityCol, cityField } from "../components/CrudPage";
 export default function SiteVisits() {
   return (
     <CrudPage
-      storeKey="siteVisits" title="Site visits" singular="Visit"
-      subtitle="Schedule and track client visits to projects and properties."
+      storeKey="siteVisits" title="Site Visit Requests" singular="Visit"
+      subtitle="Schedule and track client visit requests for projects and properties."
       searchKeys={["client", "property", "agent"]} filterKey="status"
       columns={[
         { key: "client", label: "Client" },

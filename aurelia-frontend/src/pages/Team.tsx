@@ -3,6 +3,8 @@ import InnerPageBanner from '@/components/layout/InnerPageBanner';
 import { Reveal } from '@/components/ui/Reveal';
 import { CtaBanner } from '@/components/CtaBanner';
 import { useLocationContext } from '@/contexts/LocationContext';
+import { useSiteContent } from '@/contexts/SiteContentContext';
+import { A } from '@/lib/assets';
 import yashpic from '@/assets/images/yashowner.png.jpeg';
 import dipakpic from '@/assets/images/dipakowner.png';
 import anjalipic from '@/assets/images/anjaliowner.png';
@@ -225,6 +227,20 @@ const CSS = `
 
 export default function Team() {
   const { isPune } = useLocationContext();
+  const { loaded, getLeaders } = useSiteContent();
+  const leadersList = loaded.team
+    ? getLeaders().map((l) => ({
+        ...l,
+        img:
+          l.img === 'yashowner.png.jpeg'
+            ? yashpic
+            : l.img === 'anjaliowner.png'
+            ? anjalipic
+            : l.img === 'dipakowner.png'
+            ? dipakpic
+            : A(l.img) || l.img,
+      }))
+    : LEADERS;
 
   return (
     <>
@@ -252,7 +268,7 @@ export default function Team() {
         </Reveal>
 
         <div className="tl-list">
-          {LEADERS.map((l, k) => (
+          {leadersList.map((l, k) => (
             <RowReveal key={l.name} rev={k % 2 === 1}>
               {/* image */}
               <div className="tl-media">

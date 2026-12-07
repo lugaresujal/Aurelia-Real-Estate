@@ -4,6 +4,7 @@ import { getJourney } from '@/data/journey';
 import { Reveal } from '@/components/ui/Reveal';
 import { SectionHead } from '@/components/ui/SectionHead';
 import { useLocationContext } from '@/contexts/LocationContext';
+import { useSiteContent } from '@/contexts/SiteContentContext';
 
 const ICONS = [Search, CalendarCheck, ShieldCheck, KeyRound];
 
@@ -106,7 +107,12 @@ const STYLES = `
 
 export default function JourneySection() {
   const { market, isPune } = useLocationContext();
-  const currentJourney = getJourney(market);
+  const { getPageSection } = useSiteContent();
+  const page = getPageSection('journey', market);
+  const currentJourney: [string, string][] =
+    page?.items && page.items.length
+      ? page.items.map((it) => [it.title || '', it.description || ''])
+      : getJourney(market);
   const ref = useRef<HTMLElement>(null);
 
   useEffect(() => {
@@ -135,8 +141,8 @@ export default function JourneySection() {
       <div className="w">
         <Reveal>
           <SectionHead
-            eyebrow="How it works"
-            title={isPune ? 'Your property journey in Pune' : 'Your property journey in Dubai'}
+            eyebrow={page?.eyebrow || 'How it works'}
+            title={page?.title || (isPune ? 'Your property journey in Pune' : 'Your property journey in Dubai')}
           />
           <span className="jr2-bar" />
         </Reveal>

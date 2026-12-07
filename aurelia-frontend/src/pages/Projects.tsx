@@ -3,8 +3,8 @@ import InnerPageBanner from '@/components/layout/InnerPageBanner';
 import { ProjectCard } from '@/components/ProjectCard';
 import { Reveal } from '@/components/ui/Reveal';
 import { Seg } from '@/components/ui/Seg';
-import { getProjects } from '@/api/api';
 import { useLocationContext } from '@/contexts/LocationContext';
+import { useSiteContent } from '@/contexts/SiteContentContext';
 import godrejPropertiesLogo from '@/assets/developer-partners/godrej-properties.svg';
 import vtpRealtyLogo from '@/assets/developer-partners/vtp-gold.png';
 import koltePatilLogo from '@/assets/developer-partners/kolte-patil.jpg';
@@ -17,6 +17,7 @@ import kalpataruLogo from '@/assets/developer-partners/kalpataru.svg';
 
 export default function Projects() {
   const { market, setMarket, isPune } = useLocationContext();
+  const { getProjects } = useSiteContent();
   const list = getProjects(market);
 
   return (

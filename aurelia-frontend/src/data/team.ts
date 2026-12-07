@@ -1,5 +1,52 @@
 import type { Market } from './types';
 
+export type Leader = {
+  name: string;
+  role: string;
+  tab: string;
+  pillar: string;
+  quote: string;
+  story: string;
+  focus?: string[];
+  /** Bare file name in src/assets/images (resolved with A()). */
+  img: string;
+};
+
+/* order: Yash (1st) -> Anjali (2nd) -> Deepak (3rd) */
+export const LEADERS: Leader[] = [
+  {
+    name: 'Yash Pandey',
+    role: 'Founder & CEO',
+    tab: 'Founder & CEO',
+    pillar: 'Vision & Growth',
+    quote: '“Buying a property should feel clear, confident and personal.”',
+    story:
+      'Yash leads the vision of Aurelia and drives its growth, marketing and technology, so every client enjoys a smarter journey from enquiry to handover.',
+    focus: ['Growth', 'Marketing', 'Technology'],
+    img: 'yashowner.png.jpeg',
+  },
+  {
+    name: 'Anjali Singh',
+    role: 'Partner & Managing Director UAE',
+    tab: 'Managing Director UAE',
+    pillar: 'Leadership in the UAE',
+    quote: '“Every client deserves trust, transparency and a personal touch.”',
+    story:
+      'Anjali guides Aurelia’s Dubai operations and builds lasting relationships with investors and families across the UAE.',
+    img: 'anjaliowner.png',
+  },
+  {
+    name: 'Deepak Singh',
+    role: 'Partner & Finance Head of UAE',
+    tab: 'Finance Head UAE',
+    pillar: 'Financial Strength',
+    quote: '“Clear numbers give every investor complete peace of mind.”',
+    story:
+      'Deepak looks after financial planning, compliance and payment structures in the UAE, keeping every deal simple and secure.',
+    img: 'dipakowner.png',
+  },
+];
+
 export const TEAM_BY_LOCATION: Record<Market, [role: string, desc: string][]> = {
   Pune: [
     ['Founder & Managing Director', 'Leads overall group strategy and developer relationships across Pune and India.'],

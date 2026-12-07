@@ -1,11 +1,12 @@
 import React, { useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowRight } from 'lucide-react';
-import { getProjects } from '@/api/api';
-import { ProjectCard } from '@/components/ProjectCard';
 import { Reveal } from '@/components/ui/Reveal';
 import { SectionHead } from '@/components/ui/SectionHead';
 import { useLocationContext } from '@/contexts/LocationContext';
+import { useSiteContent } from '@/contexts/SiteContentContext';
+
+import { ProjectCard } from '@/components/ProjectCard';
 
 const SPEED = 0.6; // px per frame (~36px/sec)
 
@@ -31,6 +32,7 @@ const EQUAL_CARD_CSS = `
 
 export default function ProjectsRail() {
   const { market, isPune } = useLocationContext();
+  const { getProjects } = useSiteContent();
   const projectsList = getProjects(market);
 
   const rail = useRef<HTMLDivElement>(null);

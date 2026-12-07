@@ -1,12 +1,22 @@
 import React from 'react';
 import InnerPageBanner from '@/components/layout/InnerPageBanner';
-import { privacySections } from '@/data/privacy';
+import { privacySections as defaultPrivacySections } from '@/data/privacy';
+import { useLocationContext } from '@/contexts/LocationContext';
+import { useSiteContent } from '@/contexts/SiteContentContext';
 
 export default function PrivacyPolicy() {
+  const { market } = useLocationContext();
+  const { getPageSection } = useSiteContent();
+  const page = getPageSection('privacy', market);
+  const privacySections: [string, string][] =
+    page?.items && page.items.length
+      ? page.items.map((it) => [it.title || '', it.description || ''])
+      : defaultPrivacySections;
+
   return (
     <>
       <InnerPageBanner
-        title="Privacy Policy"
+        title={page?.title || 'Privacy Policy'}
         sub="Last updated: 2026"
         crumbs={[['Home', '/'], ['Privacy Policy']]}
       />

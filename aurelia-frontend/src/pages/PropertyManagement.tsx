@@ -8,6 +8,7 @@ import { ContactInfo } from '@/components/ContactInfo';
 import { getManagementSteps } from '@/data/management';
 import { NAME_FIELDS, MESSAGE_FIELD } from '@/data/forms';
 import { useLocationContext } from '@/contexts/LocationContext';
+import { useSiteContent } from '@/contexts/SiteContentContext';
 
 const HANDLE_PUNE = [
   'Verified IT tenant sourcing',
@@ -102,7 +103,12 @@ const CSS = `
 
 export default function PropertyManagement() {
   const { market, isPune } = useLocationContext();
-  const steps = getManagementSteps(market);
+  const { getPageSection } = useSiteContent();
+  const page = getPageSection('property-management', market);
+  const steps: [string, string][] =
+    page?.items && page.items.length
+      ? page.items.map((it) => [it.title || '', it.description || ''])
+      : getManagementSteps(market);
   const handle = isPune ? HANDLE_PUNE : HANDLE_DUBAI;
 
   return (

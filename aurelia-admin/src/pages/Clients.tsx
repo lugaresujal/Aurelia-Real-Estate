@@ -3,8 +3,8 @@ import CrudPage from "../components/CrudPage";
 export default function Clients() {
   return (
     <CrudPage
-      storeKey="clients" title="Clients" singular="Client"
-      subtitle="Buyers, investors, tenants and owners in one list."
+      storeKey="clients" title="Leads & Customers" singular="Client"
+      subtitle="Buyers, investors, tenants and owners converted from enquiries, in one list."
       searchKeys={["name", "phone", "email"]} filterKey="type"
       columns={[
         { key: "name", label: "Name" },

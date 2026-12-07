@@ -1,24 +1,75 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
-import {
-  MapPin,
-  Phone,
-  Linkedin,
-  Instagram,
-  Youtube,
-  Facebook,
-  Send,
-} from 'lucide-react';
+import { MapPin, Phone, Instagram, Send } from 'lucide-react';
 import { A } from '@/lib/assets';
 import { SITE } from '@/data/site';
 import { getFooterExplore, FOOTER_COMPANY } from '@/data/navigation';
 import { post } from '@/api/api';
 import { useLocationContext } from '@/contexts/LocationContext';
+import { useSiteContent } from '@/contexts/SiteContentContext';
 import { buildWhatsAppUrl, openWhatsApp } from '@/lib/whatsapp';
+import { validateEmail } from '@/lib/validation';
+
+const INSTAGRAM_URL = 'https://www.instagram.com/aureliarealestateind?knvt=cmYyMGRuNzFranVp';
+const PTS_URL = 'https://www.pawartechnologyservices.com/';
+
+const footerCss = `
+.ft .copy{ position:relative; }
+.ft .copy .made{
+  position:absolute;
+  left:50%;
+  top:50%;
+  transform:translate(-50%,-50%);
+  display:inline-flex;
+  align-items:center;
+  gap:6px;
+  font-size:14px;
+  white-space:nowrap;
+  opacity:.9;
+}
+.ft .copy .made a{
+  margin:0;
+  font-weight:700;
+  letter-spacing:.06em;
+  color:#d9b867;
+  text-decoration:none;
+  border-bottom:1px solid transparent;
+  transition:color .3s ease, border-color .3s ease;
+}
+.ft .copy .made a:hover{
+  color:#f0d58f;
+  border-bottom-color:#f0d58f;
+}
+@media (max-width:1100px){
+  .ft .copy{ flex-wrap:wrap; }
+  .ft .copy .made{
+    position:static;
+    transform:none;
+    order:3;
+    width:100%;
+    justify-content:center;
+    margin-top:10px;
+  }
+}
+`;
 
 export default function Footer() {
   const { market, country, locationInfo } = useLocationContext();
+  const { loaded, getOffices, getSocials, settings } = useSiteContent();
+  const office = loaded.offices ? getOffices(market)[0] : undefined;
+  const socials = loaded.socials ? getSocials(market) : [];
+  const instagramUrl =
+    socials.find((s) => String(s.platform || '').toLowerCase() === 'instagram')?.url ||
+    settings?.social?.instagram ||
+    INSTAGRAM_URL;
+  const footerAddress = office?.address || locationInfo.address;
+  const footerPhoneDisplay = office?.phone || locationInfo.phone.display;
+  const footerPhoneHref = office?.phone
+    ? `tel:${office.phone.replace(/[^+\d]/g, '')}`
+    : locationInfo.phone.href;
   const exploreLinks = getFooterExplore(market);
+  const [subState, setSubState] = useState<'idle' | 'sending' | 'error'>('idle');
+  const [subMsg, setSubMsg] = useState('');
 
   const links = (items: [string, string][]) =>
     items.map(([t, to]) => (
@@ -29,15 +80,38 @@ export default function Footer() {
 
   const subscribe = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    // Prevent duplicate submissions while a request is in flight.
+    if (subState === 'sending') return;
+
     const f = e.currentTarget;
     const email = String(new FormData(f).get('email') || '').trim();
-    if (!email) return;
 
-    post('/subscribe', { email, market, country, page: location.hash }).catch(
-      () => {},
-    );
-    f.reset();
+    const emailError = validateEmail(email);
+    if (emailError) {
+      setSubState('error');
+      setSubMsg(emailError);
+      return;
+    }
 
+    setSubState('sending');
+    setSubMsg('');
+
+    try {
+      // Email notification is only confirmed after the backend accepts it.
+      await post('/subscribe', { email, market, country, page: location.hash });
+      setSubState('idle');
+      setSubMsg('Thank you for subscribing! You will receive our latest property updates.');
+      f.reset();
+    } catch (err) {
+      setSubState('error');
+      setSubMsg(
+        err instanceof Error && err.message
+          ? err.message
+          : 'We could not process your subscription right now. Please try again later.',
+      );
+    }
+
+    // Existing WhatsApp action for newsletter subscribers — unchanged.
     const waUrl = buildWhatsAppUrl({
       type: 'newsletter',
       market,
@@ -51,22 +125,20 @@ export default function Footer() {
 
   return (
     <footer className="ft">
+      <style>{footerCss}</style>
+
       <div className="ft-in">
         <div className="ft-brand">
           <img src={A('logo-new.png')} alt={SITE.name} />
           <p>{locationInfo.footerTagline}</p>
           <div className="soc">
-            <a href={SITE.socials.linkedin} aria-label="LinkedIn">
-              <Linkedin size={18} />
-            </a>
-            <a href={SITE.socials.instagram} aria-label="Instagram">
+            <a
+              href={instagramUrl}
+              aria-label="Instagram"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
               <Instagram size={18} />
-            </a>
-            <a href={SITE.socials.youtube} aria-label="YouTube">
-              <Youtube size={18} />
-            </a>
-            <a href={SITE.socials.facebook} aria-label="Facebook">
-              <Facebook size={18} />
             </a>
           </div>
         </div>
@@ -84,30 +156,58 @@ export default function Footer() {
         <div>
           <h5>Get in Touch</h5>
           <p>
-            <MapPin size={14} /> {locationInfo.address}
+            <MapPin size={14} /> {footerAddress}
           </p>
           <p>
-            <Phone size={14} /> <a href={locationInfo.phone.href}>{locationInfo.phone.display}</a>
+            <Phone size={14} /> <a href={footerPhoneHref}>{footerPhoneDisplay}</a>
           </p>
 
           <h6>Subscribe for latest properties</h6>
-          <form onSubmit={subscribe} className="sub">
+          <form onSubmit={subscribe} className="sub" noValidate>
             <input
               name="email"
               type="email"
               required
               placeholder="Enter your email"
               aria-label="Email"
+              aria-invalid={subState === 'error' ? 'true' : undefined}
+              onChange={() => {
+                if (subState === 'error' || subMsg) {
+                  setSubState('idle');
+                  setSubMsg('');
+                }
+              }}
             />
-            <button aria-label="Subscribe">
+            <button aria-label="Subscribe" disabled={subState === 'sending'}>
               <Send size={16} />
             </button>
           </form>
+          {subMsg && (
+            <p
+              role={subState === 'error' ? 'alert' : 'status'}
+              style={{
+                margin: '8px 0 0',
+                fontSize: '12.5px',
+                lineHeight: 1.5,
+                color: subState === 'error' ? '#a33' : '#1d5a1d',
+              }}
+            >
+              {subMsg}
+            </p>
+          )}
         </div>
       </div>
 
       <div className="copy">
         <span>© 2026 {SITE.name}. All Rights Reserved.</span>
+
+        <span className="made">
+          Created by{' '}
+          <a href={PTS_URL} target="_blank" rel="noopener noreferrer">
+            PTS
+          </a>
+        </span>
+
         <span>
           <Link to="/privacy-policy">Privacy Policy</Link>
           <Link to="/careers">Careers</Link>

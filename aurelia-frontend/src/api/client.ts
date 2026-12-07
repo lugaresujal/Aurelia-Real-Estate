@@ -15,11 +15,18 @@ export async function post<T = unknown>(
     return { ok: true } as T;
   }
 
-  const res = await fetch(BASE + path, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
+  let res: Response;
+  try {
+    res = await fetch(BASE + path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+  } catch {
+    throw new Error(
+      'Unable to reach our enquiry server right now. Please try again in a moment or reach us on WhatsApp.',
+    );
+  }
 
   if (!res.ok) {
     let message = `Request failed (${res.status})`;

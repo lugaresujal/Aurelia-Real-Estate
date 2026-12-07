@@ -5,11 +5,12 @@ import InnerPageBanner from '@/components/layout/InnerPageBanner';
 import { Reveal } from '@/components/ui/Reveal';
 import { DeveloperLogo } from '@/components/DeveloperLogo';
 import StatsSection from '@/components/home/StatsSection';
-import { getDevelopers } from '@/data/developers';
 import { useLocationContext } from '@/contexts/LocationContext';
+import { useSiteContent } from '@/contexts/SiteContentContext';
 
 export default function Developers() {
   const { market, isPune } = useLocationContext();
+  const { getDevelopers } = useSiteContent();
   const devs = getDevelopers(market);
 
   return (

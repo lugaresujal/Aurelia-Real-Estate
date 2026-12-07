@@ -1,0 +1,321 @@
+.form .ap-field {
+  flex: 1 1 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.form .ap-field.half {
+  flex: 1 1 calc(50% - 7px);
+}
+
+.form .ap-field-label {
+  flex: 0 0 auto;
+  font-size: 12px;
+  font-weight: 600;
+  color: #444;
+}
+
+@media (max-width: 600px) {
+  .form .ap-field.half {
+    flex: 1 1 100%;
+  }
+}
+
+.ap-wrap {
+  position: relative;
+  width: 100%;
+}
+
+.ap-row {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  width: 100%;
+}
+
+.ap-trigger {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 12px;
+  background: #fff;
+  border: 1px solid var(--ln, #dfe3ea);
+  border-radius: 10px;
+  color: #141414;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease, background 0.2s ease;
+  white-space: nowrap;
+}
+
+.ap-trigger:hover {
+  border-color: #cbd2dc;
+  background: #fcfcfd;
+}
+
+.ap-trigger[aria-expanded="true"],
+.ap-trigger:focus-visible {
+  outline: none;
+  border-color: #e86a24;
+  box-shadow: 0 0 0 2px rgba(232, 106, 36, 0.16);
+}
+
+.ap-trigger.is-error {
+  border-color: #d32f2f;
+}
+
+.ap-flag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 15px;
+  border-radius: 3px;
+  overflow: hidden;
+  flex-shrink: 0;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.08);
+}
+
+.ap-flag svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.ap-flag-fallback {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 15px;
+  border-radius: 3px;
+  background: #f1f5f9;
+  color: #334155;
+  font-size: 9px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.ap-code {
+  font-weight: 700;
+  font-size: 14px;
+  color: #141414;
+  letter-spacing: 0.01em;
+}
+
+.ap-chev {
+  color: #475467;
+  flex-shrink: 0;
+  transition: transform 0.2s ease;
+}
+
+.ap-input-box {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  background: #fff;
+  border: 1px solid var(--ln, #dfe3ea);
+  border-radius: 10px;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.ap-input-box:focus-within {
+  border-color: #e86a24;
+  box-shadow: 0 0 0 2px rgba(232, 106, 36, 0.16);
+}
+
+.ap-input-box.is-error {
+  border-color: #d32f2f;
+  background-color: #fff9f9;
+}
+
+.ap-phone-icon {
+  position: absolute;
+  left: 13px;
+  color: #e86a24;
+  pointer-events: none;
+  flex-shrink: 0;
+}
+
+.form input.ap-input,
+.auth-input-wrap input.ap-input,
+input.ap-input {
+  width: 100%;
+  height: 100%;
+  min-height: 42px;
+  border: 0 !important;
+  outline: none !important;
+  box-shadow: none !important;
+  background: transparent !important;
+  padding: 10px 14px 10px 38px !important;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  color: #141414;
+  border-radius: 10px;
+}
+
+input.ap-input::placeholder {
+  color: #667085;
+  font-weight: 400;
+}
+
+/* Dropdown popover (portaled to body so overflow:hidden cards never clip it) */
+.ap-dropdown {
+  position: fixed;
+  z-index: 9999;
+  background: #fff;
+  border: 1px solid #e4e7ec;
+  border-radius: 14px;
+  box-shadow: 0 18px 42px rgba(15, 23, 42, 0.16), 0 2px 8px rgba(15, 23, 42, 0.06);
+  overflow: hidden;
+  animation: apPopIn 0.16s ease-out;
+  font-family: Montserrat, system-ui, -apple-system, sans-serif;
+}
+
+@keyframes apPopIn {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.ap-search-wrap {
+  padding: 10px;
+  border-bottom: 1px solid #f0f2f5;
+  background: #fff;
+}
+
+.ap-search-box {
+  position: relative;
+  display: flex;
+  align-items: center;
+  border: 1.5px solid #e86a24;
+  border-radius: 999px;
+  padding: 0 12px 0 36px;
+  background: #fff;
+  height: 40px;
+}
+
+.ap-search-icon {
+  position: absolute;
+  left: 12px;
+  color: #667085;
+  pointer-events: none;
+}
+
+input.ap-search-input {
+  width: 100%;
+  border: 0 !important;
+  outline: none !important;
+  box-shadow: none !important;
+  background: transparent !important;
+  padding: 6px 0 !important;
+  font-family: inherit;
+  font-size: 13.5px;
+  color: #141414;
+}
+
+input.ap-search-input::placeholder {
+  color: #667085;
+}
+
+.ap-list {
+  max-height: 260px;
+  overflow-y: auto;
+  padding: 4px 0;
+  overscroll-behavior: contain;
+}
+
+.ap-list::-webkit-scrollbar {
+  width: 6px;
+}
+
+.ap-list::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border-radius: 999px;
+}
+
+.ap-option {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 10px 14px;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 14px;
+  color: #1f2937;
+  transition: background 0.14s ease;
+}
+
+.ap-option:hover,
+.ap-option:focus-visible {
+  background: #f8fafc;
+  outline: none;
+}
+
+.ap-option.is-selected {
+  background: #fff3eb;
+}
+
+.ap-option-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 400;
+}
+
+.ap-option.is-selected .ap-option-name {
+  font-weight: 600;
+  color: #111827;
+}
+
+.ap-option-code {
+  flex: 0 0 auto;
+  font-size: 13.5px;
+  font-weight: 500;
+  color: #667085;
+  margin-left: auto;
+}
+
+.ap-option-check {
+  flex: 0 0 auto;
+  color: #e86a24;
+  margin-left: 6px;
+}
+
+.ap-empty {
+  padding: 18px 14px;
+  text-align: center;
+  font-size: 13px;
+  color: #667085;
+}
+
+@media (max-width: 480px) {
+  .ap-row {
+    gap: 6px;
+  }
+
+  .ap-trigger {
+    padding: 0 10px;
+    gap: 6px;
+  }
+}

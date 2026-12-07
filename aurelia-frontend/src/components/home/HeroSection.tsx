@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Search, SlidersHorizontal } from 'lucide-react';
+import { ChevronDown, Search, SlidersHorizontal } from 'lucide-react';
 import { projects } from '@/data';
 import { A } from '@/lib/assets';
 import { locationsFor } from '@/lib/listingFilters';
@@ -8,6 +8,7 @@ import { BUY_BANDS, PROPERTY_TYPES } from '@/lib/constants';
 import { fmtAed } from '@/lib/utils';
 import { useSlideshow } from '@/hooks/useSlideshow';
 import { useLocationContext } from '@/contexts/LocationContext';
+import { useSiteContent } from '@/contexts/SiteContentContext';
 
 // Pune local hero video
 import puneHeroupdated1 from '@/assets/images/pune-herosection-updated.mp4';
@@ -40,9 +41,149 @@ const PUNE_HERO_VIDEOS: Record<string, string> = {
   'rohan-ekam': puneHeroupdated1,
 };
 
+/* ------------------------------------------------------------------ */
+/* Mobile-only helpers (desktop keeps the native <select>)             */
+/* ------------------------------------------------------------------ */
+
+// True only on phones / small screens (<= 768px).
+function useIsMobile() {
+  const query = '(max-width: 768px)';
+  const [isMobile, setIsMobile] = useState(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia(query).matches
+      : false
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia(query);
+    const onChange = () => setIsMobile(mq.matches);
+    onChange();
+    if (mq.addEventListener) mq.addEventListener('change', onChange);
+    else mq.addListener(onChange);
+    return () => {
+      if (mq.removeEventListener) mq.removeEventListener('change', onChange);
+      else mq.removeListener(onChange);
+    };
+  }, []);
+
+  return isMobile;
+}
+
+type MobileOption = { value: string; label: string };
+
+// Compact dropdown: opens ABOVE the control, max 200px tall, scrolls inside,
+// with an always-visible custom scrollbar on the right.
+function MobileSelect({
+  value,
+  onChange,
+  options,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  options: MobileOption[];
+}) {
+  const [open, setOpen] = useState(false);
+  const [thumb, setThumb] = useState({ top: 0, height: 0, show: false });
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const current = options.find(o => o.value === value) ?? options[0];
+
+  // Close when tapping outside.
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: Event) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', close);
+    document.addEventListener('touchstart', close);
+    return () => {
+      document.removeEventListener('mousedown', close);
+      document.removeEventListener('touchstart', close);
+    };
+  }, [open]);
+
+  // Position / size the custom scrollbar thumb.
+  const updateThumb = () => {
+    const el = listRef.current;
+    if (!el) return;
+    const { scrollTop, scrollHeight, clientHeight } = el;
+    if (scrollHeight <= clientHeight + 1) {
+      setThumb(t => (t.show ? { top: 0, height: 0, show: false } : t));
+      return;
+    }
+    const trackH = clientHeight - 12; // track has 6px gap top & bottom
+    const height = Math.max(28, (clientHeight / scrollHeight) * trackH);
+    const maxScroll = scrollHeight - clientHeight;
+    const top = (scrollTop / maxScroll) * (trackH - height);
+    setThumb({ top, height, show: true });
+  };
+
+  // Measure once the list is on screen.
+  useEffect(() => {
+    if (!open) return;
+    const id = requestAnimationFrame(updateThumb);
+    return () => cancelAnimationFrame(id);
+  }, [open, options.length]);
+
+  return (
+    <div className="msel" ref={wrapRef}>
+      <button
+        type="button"
+        className="msel-btn"
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        onClick={e => {
+          e.preventDefault();
+          setOpen(o => !o);
+        }}
+      >
+        <div className="msel-val">{current?.label}</div>
+        <ChevronDown size={14} className={'msel-ic' + (open ? ' open' : '')} />
+      </button>
+
+      {open && (
+        <div className="msel-pop">
+          <div className="msel-list" role="listbox" ref={listRef} onScroll={updateThumb}>
+            {options.map(o => (
+              <button
+                key={o.value || '__any'}
+                type="button"
+                role="option"
+                aria-selected={o.value === value}
+                className={'msel-opt' + (o.value === value ? ' on' : '')}
+                onClick={e => {
+                  e.preventDefault();
+                  onChange(o.value);
+                  setOpen(false);
+                }}
+              >
+                {o.label}
+              </button>
+            ))}
+          </div>
+
+          {thumb.show && (
+            <div className="msel-track" aria-hidden="true">
+              <div
+                className="msel-thumb"
+                style={{ height: thumb.height, transform: `translateY(${thumb.top}px)` }}
+              />
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function HeroSection() {
   const nav = useNavigate();
   const { market, isPune } = useLocationContext();
+  const { loaded, getProjects, getBanners } = useSiteContent();
+  const isMobile = useIsMobile();
 
   const heroIds = isPune
     ? PUNE_HERO_PROJECT_IDS
@@ -52,9 +193,39 @@ export default function HeroSection() {
     ? PUNE_HERO_VIDEOS
     : DUBAI_HERO_VIDEOS;
 
-  const slides = heroIds
-    .map(id => projects.find(p => p.id === id))
-    .filter(Boolean);
+  const marketProjects = getProjects(market);
+  const cmsHeroBanners = getBanners(market, 'hero');
+
+  const slides =
+    loaded.banners && cmsHeroBanners.length > 0
+      ? cmsHeroBanners.map((b) => {
+          const linked = marketProjects.find((p) => p.id === b.projectId);
+          return {
+            id: b.projectId || linked?.id || b.id,
+            name: b.ctaLabel || linked?.name || b.title || '',
+            loc: linked?.loc || (isPune ? 'Pune, India' : 'Dubai, UAE'),
+            img: b.image || linked?.img || '',
+            video: b.video || (b.projectId ? heroVideos[b.projectId] : '') || '',
+            eyebrow: b.eyebrow,
+            title: b.title,
+            subtitle: b.subtitle,
+            ctaLink: b.ctaLink || (b.projectId ? `/exclusive-projects/${b.projectId}` : '/exclusive-projects'),
+          };
+        })
+      : heroIds
+          .map((id) => marketProjects.find((p) => p.id === id) || projects.find((p) => p.id === id))
+          .filter((p): p is NonNullable<typeof p> => Boolean(p))
+          .map((p) => ({
+            id: p.id,
+            name: p.name,
+            loc: p.loc,
+            img: p.img,
+            video: heroVideos[p.id] ?? '',
+            eyebrow: undefined as string | undefined,
+            title: undefined as string | undefined,
+            subtitle: undefined as string | undefined,
+            ctaLink: `/exclusive-projects/${p.id}`,
+          }));
 
   const [i, go] = useSlideshow(slides.length);
   const [f, setF] = useState({
@@ -105,6 +276,26 @@ export default function HeroSection() {
   };
 
   const currentSlide = slides[i] || slides[0];
+
+  // Option lists for the mobile dropdowns (same data as the native selects).
+  const locOptions: MobileOption[] = [
+    { value: '', label: 'Any location' },
+    ...availableLocations.map(l => ({ value: String(l), label: String(l) })),
+  ];
+  const typeOptions: MobileOption[] = [
+    { value: '', label: 'Any type' },
+    ...PROPERTY_TYPES.map(t => ({ value: String(t), label: String(t) })),
+  ];
+  const priceLabel = (o: number) =>
+    isPune ? `₹ ${(o * 23 / 1e7).toFixed(1)} Cr` : fmtAed(o);
+  const minOptions: MobileOption[] = [
+    { value: '', label: 'No min' },
+    ...bands.map(o => ({ value: String(o), label: priceLabel(o) })),
+  ];
+  const maxOptions: MobileOption[] = [
+    { value: '', label: 'No max' },
+    ...bands.map(o => ({ value: String(o), label: priceLabel(o) })),
+  ];
 
   return (
     <section className="hero">
@@ -239,11 +430,139 @@ export default function HeroSection() {
             font-size: 11px !important;
             margin: 2px 0 0 !important;
           }
+
+          /* ---------- Compact custom dropdown (mobile only) ---------- */
+          .hero .hsb-r label,
+          .hero .hsb-m label {
+            position: relative;
+          }
+
+          .hero .msel {
+            position: relative;
+            width: 100%;
+          }
+
+          .hero .msel-btn {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 6px;
+            width: 100%;
+            height: 24px;
+            padding: 0;
+            margin: 0;
+            border: 0;
+            background: transparent;
+            color: inherit;
+            font: inherit;
+            font-size: 12px;
+            text-align: left;
+            cursor: pointer;
+            -webkit-tap-highlight-color: transparent;
+          }
+
+          .hero .msel-val {
+            flex: 1;
+            min-width: 0;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+          }
+
+          .hero .msel-ic {
+            flex-shrink: 0;
+            transition: transform 0.2s ease;
+          }
+
+          .hero .msel-ic.open {
+            transform: rotate(180deg);
+          }
+
+          /* Popup shell: opens ABOVE the control */
+          .hero .msel-pop {
+            position: absolute;
+            left: -8px;
+            right: -8px;
+            bottom: calc(100% + 10px);
+            background: #ffffff;
+            color: #1a1a1a;
+            border-radius: 12px;
+            box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+            z-index: 60;
+            overflow: hidden;
+          }
+
+          /* Scrollable list: max 200px, native scrollbar hidden (custom one is shown) */
+          .hero .msel-list {
+            max-height: 200px;
+            overflow-y: auto;
+            -webkit-overflow-scrolling: touch;
+            overscroll-behavior: contain;
+            padding: 4px 14px 4px 4px;
+            scrollbar-width: none;
+          }
+
+          .hero .msel-list::-webkit-scrollbar {
+            display: none;
+          }
+
+          /* Always-visible custom scrollbar on the right */
+          .hero .msel-track {
+            position: absolute;
+            top: 6px;
+            bottom: 6px;
+            right: 3px;
+            width: 5px;
+            border-radius: 999px;
+            background: rgba(184, 144, 58, 0.18);
+            pointer-events: none;
+          }
+
+          .hero .msel-thumb {
+            width: 100%;
+            border-radius: 999px;
+            background: linear-gradient(180deg, #d4aa55, #b8903a);
+            box-shadow: 0 0 0 0.5px rgba(138, 106, 34, 0.4);
+            will-change: transform;
+          }
+
+          .hero .msel-opt {
+            display: block;
+            width: 100%;
+            padding: 9px 10px;
+            border: 0;
+            border-radius: 8px;
+            background: transparent;
+            color: inherit;
+            font: inherit;
+            font-size: 12.5px;
+            line-height: 1.3;
+            text-align: left;
+            cursor: pointer;
+            -webkit-tap-highlight-color: transparent;
+          }
+
+          .hero .msel-opt:active {
+            background: rgba(184, 144, 58, 0.18);
+          }
+
+          .hero .msel-opt.on {
+            background: rgba(184, 144, 58, 0.16);
+            color: #8a6a22;
+            font-weight: 700;
+          }
         }
       `}</style>
 
       {slides.map((s, k) => {
-        const videoSrc = heroVideos[s.id] ?? '';
+        const videoSrc =
+          s.video === 'pune-herosection-updated.mp4'
+            ? puneHeroupdated1
+            : s.video
+            ? s.video.startsWith('http')
+              ? s.video
+              : A(s.video) || s.video
+            : heroVideos[s.id] ?? '';
 
         return (
           <div
@@ -281,54 +600,81 @@ export default function HeroSection() {
 
       <div className="w hero-in">
         <small className="eyebrow">
-          {isPune
-            ? 'Pune | India | Partner Developers'
-            : 'Dubai | UAE | Partner Developers'}
+          {currentSlide?.eyebrow ||
+            (isPune
+              ? 'Pune | India | Partner Developers'
+              : 'Dubai | UAE | Partner Developers')}
         </small>
 
         <h1>
-          Invest. Live. Grow.<br />
-          {isPune
-            ? 'Across Pune, India'
-            : 'Across Dubai, UAE'}
+          {currentSlide?.title ? (
+            currentSlide.title.split('\n').map((line, idx, arr) => (
+              <React.Fragment key={idx}>
+                {line}
+                {idx < arr.length - 1 && <br />}
+              </React.Fragment>
+            ))
+          ) : (
+            <>
+              Invest. Live. Grow.<br />
+              {isPune ? 'Across Pune, India' : 'Across Dubai, UAE'}
+            </>
+          )}
         </h1>
 
         <p>
-          {isPune
-            ? 'Curated luxury properties from top builders for homebuyers and investors in Pune — managed from search to handover.'
-            : 'Curated properties from top developers for homebuyers and investors in Dubai & the UAE — managed from search to handover.'}
+          {currentSlide?.subtitle ||
+            (isPune
+              ? 'Curated luxury properties from top builders for homebuyers and investors in Pune — managed from search to handover.'
+              : 'Curated properties from top developers for homebuyers and investors in Dubai & the UAE — managed from search to handover.')}
         </p>
 
         <form className="hsb" onSubmit={submit}>
           <div className="hsb-r">
             <label>
               <span>Location</span>
-              <select
-                value={f.loc}
-                onChange={e =>
-                  setF({ ...f, loc: e.target.value })
-                }
-              >
-                <option value="">Any location</option>
-                {availableLocations.map(l => (
-                  <option key={l}>{l}</option>
-                ))}
-              </select>
+              {isMobile ? (
+                <MobileSelect
+                  value={f.loc}
+                  onChange={v => setF({ ...f, loc: v })}
+                  options={locOptions}
+                />
+              ) : (
+                <select
+                  value={f.loc}
+                  onChange={e =>
+                    setF({ ...f, loc: e.target.value })
+                  }
+                >
+                  <option value="">Any location</option>
+                  {availableLocations.map(l => (
+                    <option key={l}>{l}</option>
+                  ))}
+                </select>
+              )}
             </label>
 
             <label>
               <span>Type</span>
-              <select
-                value={f.type}
-                onChange={e =>
-                  setF({ ...f, type: e.target.value })
-                }
-              >
-                <option value="">Any type</option>
-                {PROPERTY_TYPES.map(t => (
-                  <option key={t}>{t}</option>
-                ))}
-              </select>
+              {isMobile ? (
+                <MobileSelect
+                  value={f.type}
+                  onChange={v => setF({ ...f, type: v })}
+                  options={typeOptions}
+                />
+              ) : (
+                <select
+                  value={f.type}
+                  onChange={e =>
+                    setF({ ...f, type: e.target.value })
+                  }
+                >
+                  <option value="">Any type</option>
+                  {PROPERTY_TYPES.map(t => (
+                    <option key={t}>{t}</option>
+                  ))}
+                </select>
+              )}
             </label>
 
             <button className="btn" type="submit">
@@ -352,22 +698,30 @@ export default function HeroSection() {
                   {isPune ? 'Min price' : 'Min price (AED)'}
                 </span>
 
-                <select
-                  value={f.min}
-                  onChange={e =>
-                    setF({ ...f, min: e.target.value })
-                  }
-                >
-                  <option value="">No min</option>
+                {isMobile ? (
+                  <MobileSelect
+                    value={f.min}
+                    onChange={v => setF({ ...f, min: v })}
+                    options={minOptions}
+                  />
+                ) : (
+                  <select
+                    value={f.min}
+                    onChange={e =>
+                      setF({ ...f, min: e.target.value })
+                    }
+                  >
+                    <option value="">No min</option>
 
-                  {bands.map(o => (
-                    <option key={o} value={o}>
-                      {isPune
-                        ? `₹ ${(o * 23 / 1e7).toFixed(1)} Cr`
-                        : fmtAed(o)}
-                    </option>
-                  ))}
-                </select>
+                    {bands.map(o => (
+                      <option key={o} value={o}>
+                        {isPune
+                          ? `₹ ${(o * 23 / 1e7).toFixed(1)} Cr`
+                          : fmtAed(o)}
+                      </option>
+                    ))}
+                  </select>
+                )}
               </label>
 
               <label>
@@ -375,22 +729,30 @@ export default function HeroSection() {
                   {isPune ? 'Max price' : 'Max price (AED)'}
                 </span>
 
-                <select
-                  value={f.max}
-                  onChange={e =>
-                    setF({ ...f, max: e.target.value })
-                  }
-                >
-                  <option value="">No max</option>
+                {isMobile ? (
+                  <MobileSelect
+                    value={f.max}
+                    onChange={v => setF({ ...f, max: v })}
+                    options={maxOptions}
+                  />
+                ) : (
+                  <select
+                    value={f.max}
+                    onChange={e =>
+                      setF({ ...f, max: e.target.value })
+                    }
+                  >
+                    <option value="">No max</option>
 
-                  {bands.map(o => (
-                    <option key={o} value={o}>
-                      {isPune
-                        ? `₹ ${(o * 23 / 1e7).toFixed(1)} Cr`
-                        : fmtAed(o)}
-                    </option>
-                  ))}
-                </select>
+                    {bands.map(o => (
+                      <option key={o} value={o}>
+                        {isPune
+                          ? `₹ ${(o * 23 / 1e7).toFixed(1)} Cr`
+                          : fmtAed(o)}
+                      </option>
+                    ))}
+                  </select>
+                )}
               </label>
 
               <p>
@@ -405,7 +767,7 @@ export default function HeroSection() {
 
       {currentSlide && (
         <div className="hcap">
-          <Link to={'/exclusive-projects/' + currentSlide.id}>
+          <Link to={currentSlide.ctaLink || '/exclusive-projects/' + currentSlide.id}>
             <b>{currentSlide.name}</b>
             <span>{currentSlide.loc}</span>
           </Link>
