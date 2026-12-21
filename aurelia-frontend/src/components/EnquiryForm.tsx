@@ -1,9 +1,16 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { Check, MessageCircle } from 'lucide-react';
 import type { Field } from '@/data/types';
-import { submitEnquiry, EnquiryType } from '@/api/api';
+import { ApiRequestError, submitEnquiry, EnquiryType } from '@/api/api';
 import { useLocationContext } from '@/contexts/LocationContext';
+import { useUserAuth } from '@/contexts/UserAuthContext';
 import { buildWhatsAppUrl, openWhatsApp } from '@/lib/whatsapp';
+import {
+  buildAuthRequiredUrl,
+  consumePendingFormContext,
+  savePendingFormContext,
+} from '@/lib/pendingAuthAction';
 import { validateFields, MAX_NAME_LENGTH, MAX_EMAIL_LENGTH, MAX_PHONE_LENGTH, MAX_MESSAGE_LENGTH } from '@/lib/validation';
 import { PhoneInput } from '@/components/PhoneInput';
 import { defaultCountryForMarket } from '@/data/countries';
@@ -15,6 +22,8 @@ interface Props {
   note?: string;
   init?: string;
   propertyOrProject?: string;
+  /** CMS id of the project/property — forwarded so emails can include dynamic details. */
+  contentId?: string;
 }
 
 /** Generic form: validates input, posts through api/enquiries (email) and opens WhatsApp. */
@@ -25,26 +34,93 @@ export function EnquiryForm({
   note = 'We’ll respond within one business day.',
   init = '',
   propertyOrProject,
+  contentId,
 }: Props) {
   const { market, country } = useLocationContext();
+  const { isAuthenticated } = useUserAuth();
+  const { pathname, search } = useLocation();
+  const navigate = useNavigate();
+  const formRef = useRef<HTMLFormElement | null>(null);
+  const formKey = `enquiry:${type}:${contentId || propertyOrProject || pathname}`;
   const [state, setState] = useState<'idle' | 'sending' | 'done' | 'error'>('idle');
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [errorMsg, setErrorMsg] = useState('');
   const [waUrl, setWaUrl] = useState<string>('');
+  const [telDrafts, setTelDrafts] = useState<
+    Record<string, { national: string; countryCode: string }>
+  >({});
   const defaultCountry = defaultCountryForMarket(market);
   const phoneCountryRef = useRef<{ dialCode: string; iso: string }>({
     dialCode: defaultCountry.dialCode,
     iso: defaultCountry.iso,
   });
+  const phoneValuesRef = useRef<
+    Record<string, { national: string; dialCode: string; iso: string }>
+  >({});
 
   useEffect(() => {
     const def = defaultCountryForMarket(market);
     phoneCountryRef.current = { dialCode: def.dialCode, iso: def.iso };
+    phoneValuesRef.current = {};
+    setTelDrafts({});
     setState('idle');
     setErrors({});
     setErrorMsg('');
     setWaUrl('');
   }, [market, propertyOrProject]);
+
+  // Restore saved draft & scroll form into view after returning from Login / Create Account.
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    const pending = consumePendingFormContext(formKey);
+    if (!pending) return;
+
+    const form = formRef.current;
+    if (form && pending.values) {
+      for (const [fieldName, fieldVal] of Object.entries(pending.values)) {
+        const el = form.elements.namedItem(fieldName) as
+          | HTMLInputElement
+          | HTMLTextAreaElement
+          | HTMLSelectElement
+          | null;
+        if (el && el.type !== 'hidden') {
+          el.value = fieldVal;
+        }
+      }
+    }
+
+    if (pending.phoneCountry) {
+      phoneCountryRef.current = { ...pending.phoneCountry };
+    }
+
+    const restoredTels: Record<string, { national: string; countryCode: string }> = {};
+    for (const [label, fieldType] of fields) {
+      if (fieldType === 'tel') {
+        const national = pending.values?.[`__tel_national_${label}`];
+        if (national !== undefined || pending.phoneCountry) {
+          restoredTels[label] = {
+            national: national || '',
+            countryCode:
+              pending.phoneCountry?.iso ||
+              pending.phoneCountry?.dialCode ||
+              defaultCountryForMarket(market).iso,
+          };
+        }
+      }
+    }
+    if (Object.keys(restoredTels).length > 0) {
+      setTelDrafts(restoredTels);
+    }
+
+    if (typeof document !== 'undefined') {
+      requestAnimationFrame(() => {
+        const target =
+          (pending.sectionId && document.getElementById(pending.sectionId)) ||
+          formRef.current;
+        target?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+      });
+    }
+  }, [isAuthenticated, formKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const clearFieldError = (label: string) => {
     if (errors[label]) {
@@ -71,12 +147,42 @@ export function EnquiryForm({
             ? MAX_NAME_LENGTH
             : 300;
 
+  const redirectToLoginWithDraft = (form: HTMLFormElement) => {
+    const draftData = Object.fromEntries(new FormData(form).entries()) as Record<
+      string,
+      string
+    >;
+    const savedValues: Record<string, string> = {};
+    for (const [k, v] of Object.entries(draftData)) {
+      savedValues[k] = String(v);
+    }
+    for (const [label, info] of Object.entries(phoneValuesRef.current)) {
+      savedValues[`__tel_national_${label}`] = info.national;
+    }
+
+    const returnTo = `${pathname}${search}`;
+    savePendingFormContext({
+      formKey,
+      returnTo,
+      sectionId: type === 'project' ? 'enquire' : undefined,
+      values: savedValues,
+      phoneCountry: phoneCountryRef.current,
+    });
+    navigate(buildAuthRequiredUrl(returnTo));
+  };
+
   const onSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     // Prevent duplicate submissions while a request is already in flight.
     if (state === 'sending') return;
 
     const form = e.currentTarget;
+
+    if (!isAuthenticated) {
+      redirectToLoginWithDraft(form);
+      return;
+    }
+
     const data = Object.fromEntries(new FormData(form).entries()) as Record<
       string,
       string
@@ -118,12 +224,17 @@ export function EnquiryForm({
     try {
       // Send the enquiry to the backend — success is only shown once the
       // email has been accepted for sending.
-      await submitEnquiry(type, trimmed, { market, country, propertyOrProject });
+      await submitEnquiry(type, trimmed, { market, country, propertyOrProject, contentId });
 
       // Open WhatsApp pre-filled conversation directly (existing behaviour)
       openWhatsApp(url);
       setState('done');
     } catch (err) {
+      if (err instanceof ApiRequestError && err.status === 401) {
+        setState('idle');
+        redirectToLoginWithDraft(form);
+        return;
+      }
       // Email delivery failed: show a proper error (WhatsApp stays available).
       setErrorMsg(
         err instanceof Error && err.message
@@ -169,7 +280,7 @@ export function EnquiryForm({
     );
 
   return (
-    <form className="form" onSubmit={onSubmit} noValidate>
+    <form ref={formRef} className="form" onSubmit={onSubmit} noValidate>
       {fields.map(([label, t, opts, half]) => {
         const c = half ? 'half' : '';
         const req = !/optional/i.test(label);
@@ -187,11 +298,20 @@ export function EnquiryForm({
                 id={phoneId}
                 name={label}
                 market={market}
+                value={telDrafts[label]?.national}
+                countryCode={telDrafts[label]?.countryCode}
                 required={req}
                 invalid={Boolean(error)}
                 disabled={state === 'sending'}
-                onValueChange={({ dialCode, iso }) => {
+                onValueChange={({ national, dialCode, iso }) => {
                   phoneCountryRef.current = { dialCode, iso };
+                  phoneValuesRef.current[label] = { national, dialCode, iso };
+                  if (telDrafts[label] !== undefined) {
+                    setTelDrafts((prev) => ({
+                      ...prev,
+                      [label]: { national, countryCode: iso || dialCode },
+                    }));
+                  }
                   clearFieldError(label);
                 }}
               />

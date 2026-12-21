@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Link, useLocation } from 'react-router-dom';
+import React, { useEffect, useState } from 'react';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   User,
   UserPlus,
@@ -16,6 +16,16 @@ import InnerPageBanner from '@/components/layout/InnerPageBanner';
 import { PhoneInput } from '@/components/PhoneInput';
 import { A } from '@/lib/assets';
 import { useLocationContext } from '@/contexts/LocationContext';
+import { useUserAuth } from '@/contexts/UserAuthContext';
+import { AUTH_REQUIRED_MESSAGE } from '@/lib/pendingAuthAction';
+import {
+  AuthApiError,
+  exchangeGoogleCode,
+  getGoogleAuthStartUrl,
+  loginAccount,
+  registerAccount,
+  requestPasswordReset,
+} from '@/api/auth';
 import { validateEmail, validateName, validatePhone } from '@/lib/validation';
 import '@/styles/auth.css';
 
@@ -68,10 +78,19 @@ const AuthDivider = ({ label }: { label: string }) => (
   </div>
 );
 
-const GoogleButton = ({ onClick }: { onClick: () => void }) => (
+const GoogleButton = ({
+  onClick,
+  disabled = false,
+  label = 'Continue with Google',
+}: {
+  onClick: () => void;
+  disabled?: boolean;
+  label?: string;
+}) => (
   <button
     type="button"
     onClick={onClick}
+    disabled={disabled}
     style={{
       width: '100%',
       display: 'flex',
@@ -85,17 +104,31 @@ const GoogleButton = ({ onClick }: { onClick: () => void }) => (
       borderRadius: '8px',
       fontSize: '14px',
       fontWeight: 600,
-      cursor: 'pointer',
+      cursor: disabled ? 'not-allowed' : 'pointer',
+      opacity: disabled ? 0.65 : 1,
     }}
   >
     <GoogleIcon />
-    Continue with Google
+    {label}
   </button>
 );
 
+function sanitizeNextTarget(raw: string | null): string {
+  const val = (raw || '').trim();
+  if (!val || !val.startsWith('/') || val.startsWith('//')) return '/account';
+  return val;
+}
+
 export default function Auth() {
   const { pathname } = useLocation();
-  const { isDubai } = useLocationContext();
+  const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const { isDubai, market } = useLocationContext();
+  const { isAuthenticated, isLoading: authLoading, setSession } = useUserAuth();
+
+  const nextParam = searchParams.get('next');
+  const authReason = searchParams.get('reason');
+  const nextPath = sanitizeNextTarget(nextParam);
 
   const [tab, setTab] = useState<AuthTab>(() =>
     pathname === '/register' || pathname === '/create-account' ? 'register' : 'login',
@@ -116,57 +149,114 @@ export default function Auth() {
   }>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitted, setSubmitted] = useState(false);
+  const [isGoogleLoading, setIsGoogleLoading] = useState(false);
 
   // Forgot password modal state
   const [forgotOpen, setForgotOpen] = useState(false);
   const [forgotEmail, setForgotEmail] = useState('');
   const [forgotSent, setForgotSent] = useState(false);
   const [forgotError, setForgotError] = useState('');
+  const [forgotSubmitting, setForgotSubmitting] = useState(false);
 
   const validateLogin = () => {
-    const errs: { email?: string; password?: string } = {};
+    const errs: { email?: string; password?: string; general?: string } = {};
 
-    const emailErr = validateEmail(email);
-    if (emailErr) errs.email = emailErr;
+    const cleanEmail = email.trim();
+    if (!cleanEmail) {
+      errs.email = 'Please enter your email address.';
+    } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      errs.email = 'Please enter a valid email address.';
+    }
 
     if (!password) {
       errs.password = 'Please enter your password.';
-    } else if (password.length < 6) {
-      errs.password = 'Password must be at least 6 characters.';
     }
 
     setErrors(errs);
     return Object.keys(errs).length === 0;
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!validateLogin()) return;
+    if (isSubmitting || !validateLogin()) return;
 
     setIsSubmitting(true);
-    // Frontend UI submission handling
-    setTimeout(() => {
-      setIsSubmitting(false);
+    setErrors({});
+    try {
+      const res = await loginAccount({
+        email: email.trim(),
+        password,
+        remember,
+      });
+      setSession(res.token, res.user, remember);
       setSubmitted(true);
-    }, 600);
+      navigate(nextPath, { replace: true });
+    } catch (err) {
+      if (err instanceof AuthApiError) {
+        setErrors({
+          ...(err.fieldErrors || {}),
+          general: err.message,
+        });
+      } else {
+        setErrors({
+          general: 'Unable to sign in right now. Please try again.',
+        });
+      }
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
-  const handleForgotSubmit = (e: React.FormEvent) => {
+  const handleForgotSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (forgotSubmitting) return;
     const emailErr = validateEmail(forgotEmail);
     if (emailErr) {
       setForgotError(emailErr);
       return;
     }
+
+    setForgotSubmitting(true);
     setForgotError('');
-    setForgotSent(true);
+    try {
+      await requestPasswordReset(forgotEmail.trim());
+      setForgotSent(true);
+    } catch (err) {
+      setForgotError(
+        err instanceof Error
+          ? err.message
+          : 'Unable to send reset link right now. Please try again.',
+      );
+    } finally {
+      setForgotSubmitting(false);
+    }
   };
 
   /* Google sign-in / sign-up (used by both Login and Create Account) */
   const handleGoogleAuth = () => {
-    // TODO: connect your Google OAuth flow here
-    // (e.g. redirect to your backend's /auth/google URL or use Google Identity Services).
-    console.log('Continue with Google clicked');
+    if (isGoogleLoading) return;
+    setIsGoogleLoading(true);
+    setErrors((prev) => ({ ...prev, general: undefined }));
+    setRegErrors((prev) => ({ ...prev, general: undefined }));
+    try {
+      const url = getGoogleAuthStartUrl({
+        mode: tab,
+        next: nextPath,
+        market,
+      });
+      window.location.assign(url);
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Unable to start Google Sign-In right now.';
+      if (tab === 'register') {
+        setRegErrors((prev) => ({ ...prev, general: msg }));
+      } else {
+        setErrors((prev) => ({ ...prev, general: msg }));
+      }
+      setIsGoogleLoading(false);
+    }
   };
 
   /* --------------------------- Register state ---------------------------- */
@@ -188,9 +278,75 @@ export default function Auth() {
     password?: string;
     confirmPassword?: string;
     terms?: string;
+    general?: string;
   }>({});
   const [isRegSubmitting, setIsRegSubmitting] = useState(false);
   const [regSubmitted, setRegSubmitted] = useState(false);
+
+  // Sync tab when navigating directly between /login and /register
+  useEffect(() => {
+    setTab(
+      pathname === '/register' || pathname === '/create-account' ? 'register' : 'login',
+    );
+  }, [pathname]);
+
+  // Complete Google OAuth callback (?oauth_code=...) or display (?auth_error=...)
+  useEffect(() => {
+    const oauthCode = searchParams.get('oauth_code');
+    const authError = searchParams.get('auth_error');
+
+    if (authError) {
+      if (tab === 'register') {
+        setRegErrors((prev) => ({ ...prev, general: authError }));
+      } else {
+        setErrors((prev) => ({ ...prev, general: authError }));
+      }
+      const nextSp = new URLSearchParams(searchParams);
+      nextSp.delete('auth_error');
+      setSearchParams(nextSp, { replace: true });
+      return;
+    }
+
+    if (!oauthCode) return;
+
+    let active = true;
+    setIsGoogleLoading(true);
+    exchangeGoogleCode(oauthCode)
+      .then((res) => {
+        if (!active) return;
+        setSession(res.token, res.user, true);
+        navigate(sanitizeNextTarget(res.next || nextParam), { replace: true });
+      })
+      .catch((err) => {
+        if (!active) return;
+        const msg =
+          err instanceof Error
+            ? err.message
+            : 'Google authentication could not be completed.';
+        if (tab === 'register') {
+          setRegErrors((prev) => ({ ...prev, general: msg }));
+        } else {
+          setErrors((prev) => ({ ...prev, general: msg }));
+        }
+        const nextSp = new URLSearchParams(searchParams);
+        nextSp.delete('oauth_code');
+        setSearchParams(nextSp, { replace: true });
+      })
+      .finally(() => {
+        if (active) setIsGoogleLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [searchParams]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Redirect users who are already signed in
+  useEffect(() => {
+    if (!authLoading && isAuthenticated && !searchParams.get('oauth_code')) {
+      navigate(nextPath, { replace: true });
+    }
+  }, [authLoading, isAuthenticated, nextPath, navigate, searchParams]);
 
   const validateRegister = () => {
     const errs: typeof regErrors = {};
@@ -226,15 +382,40 @@ export default function Auth() {
     return Object.keys(errs).length === 0;
   };
 
-  const handleRegSubmit = (e: React.FormEvent) => {
+  const handleRegSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!validateRegister()) return;
+    if (isRegSubmitting || !validateRegister()) return;
 
     setIsRegSubmitting(true);
-    setTimeout(() => {
-      setIsRegSubmitting(false);
+    setRegErrors({});
+    try {
+      const res = await registerAccount({
+        name: name.trim(),
+        email: regEmail.trim(),
+        phone: phone.trim(),
+        countryCode,
+        password: regPassword,
+        confirmPassword,
+        acceptTerms: terms,
+        market,
+      });
+      setSession(res.token, res.user, true);
       setRegSubmitted(true);
-    }, 700);
+      navigate(nextPath, { replace: true });
+    } catch (err) {
+      if (err instanceof AuthApiError) {
+        setRegErrors({
+          ...(err.fieldErrors || {}),
+          general: err.message,
+        });
+      } else {
+        setRegErrors({
+          general: 'Unable to create your account right now. Please try again.',
+        });
+      }
+    } finally {
+      setIsRegSubmitting(false);
+    }
   };
 
   return (
@@ -351,6 +532,29 @@ export default function Auth() {
               </button>
             </div>
 
+            {authReason === 'auth_required' && (
+              <div
+                role="status"
+                style={{
+                  display: 'flex',
+                  alignItems: 'flex-start',
+                  gap: '10px',
+                  padding: '12px 14px',
+                  marginBottom: '16px',
+                  borderRadius: '8px',
+                  background: 'rgba(180, 146, 74, 0.12)',
+                  border: '1px solid rgba(180, 146, 74, 0.45)',
+                  color: 'var(--bur)',
+                  fontSize: '13.5px',
+                  fontWeight: 500,
+                  lineHeight: 1.45,
+                }}
+              >
+                <AlertCircle size={17} style={{ color: 'var(--gold)', flexShrink: 0, marginTop: '1px' }} />
+                <span>{AUTH_REQUIRED_MESSAGE}</span>
+              </div>
+            )}
+
             {tab === 'login' ? (
               submitted ? (
                 <div style={{ textAlign: 'center', padding: '20px 0' }}>
@@ -380,9 +584,31 @@ export default function Auth() {
                 <>
                   {/* Continue with Google */}
                   <div style={{ marginTop: '4px' }}>
-                    <GoogleButton onClick={handleGoogleAuth} />
+                    <GoogleButton
+                      onClick={handleGoogleAuth}
+                      disabled={isGoogleLoading || isSubmitting}
+                      label={
+                        isGoogleLoading
+                          ? 'Connecting to Google...'
+                          : 'Continue with Google'
+                      }
+                    />
                     <AuthDivider label="or continue with email" />
                   </div>
+
+                  {errors.general && (
+                    <div
+                      className="auth-error-msg"
+                      style={{
+                        marginBottom: '14px',
+                        padding: '10px 12px',
+                        background: 'rgba(198, 40, 40, 0.08)',
+                        borderRadius: '8px',
+                      }}
+                    >
+                      <AlertCircle size={15} /> {errors.general}
+                    </div>
+                  )}
 
                   <form className="auth-form" onSubmit={handleSubmit} noValidate>
                     {/* Email Field */}
@@ -513,9 +739,31 @@ export default function Auth() {
               <>
                 {/* Continue with Google */}
                 <div style={{ marginTop: '4px' }}>
-                  <GoogleButton onClick={handleGoogleAuth} />
+                  <GoogleButton
+                    onClick={handleGoogleAuth}
+                    disabled={isGoogleLoading || isRegSubmitting}
+                    label={
+                      isGoogleLoading
+                        ? 'Connecting to Google...'
+                        : 'Continue with Google'
+                    }
+                  />
                   <AuthDivider label="or sign up with email" />
                 </div>
+
+                {regErrors.general && (
+                  <div
+                    className="auth-error-msg"
+                    style={{
+                      marginBottom: '14px',
+                      padding: '10px 12px',
+                      background: 'rgba(198, 40, 40, 0.08)',
+                      borderRadius: '8px',
+                    }}
+                  >
+                    <AlertCircle size={15} /> {regErrors.general}
+                  </div>
+                )}
 
                 <form className="auth-form" onSubmit={handleRegSubmit} noValidate>
                   {/* Full Name */}
@@ -783,8 +1031,13 @@ export default function Auth() {
                       </div>
                     )}
                   </div>
-                  <button type="submit" className="btn gold" style={{ width: '100%' }}>
-                    Send Reset Link
+                  <button
+                    type="submit"
+                    className="btn gold"
+                    style={{ width: '100%' }}
+                    disabled={forgotSubmitting}
+                  >
+                    {forgotSubmitting ? 'Sending Reset Link...' : 'Send Reset Link'}
                   </button>
                 </form>
               </div>

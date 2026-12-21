@@ -26,6 +26,7 @@ const BASE = ((import.meta.env.VITE_API_URL as string | undefined) || '').replac
 export interface CmsBanner {
   id: string;
   placement?: string;
+  pageKey?: string;
   city?: string;
   market?: Market | 'Both';
   eyebrow?: string;
@@ -150,6 +151,22 @@ function mapProject(r: RawRow): Project {
     videos.unshift({ kind: 'mp4', url: String(r.video) });
   }
 
+  // CMS stores coords either as [lat, lng] or as the text "lat, lng".
+  let coords: [number, number] | null = null;
+  if (Array.isArray(r.coords) && r.coords.length === 2 && r.coords.every((n: any) => Number.isFinite(Number(n)))) {
+    coords = [Number(r.coords[0]), Number(r.coords[1])];
+  } else if (typeof r.coords === 'string' && r.coords.trim()) {
+    const parts = r.coords.split(',').map((s: string) => Number(s.trim()));
+    if (parts.length === 2 && parts.every((n: number) => Number.isFinite(n))) {
+      coords = [parts[0], parts[1]];
+    }
+  }
+
+  // Floor-plan tabs: accept numbers or numeric strings from the CMS tags editor.
+  const beds = Array.isArray(r.beds) && r.beds.length
+    ? r.beds.map((b: any) => Number(b)).filter((n: number) => Number.isFinite(n) && n > 0)
+    : [];
+
   return {
     id: r.id,
     name: String(r.name || 'Untitled Project'),
@@ -166,8 +183,8 @@ function mapProject(r: RawRow): Project {
     logo: r.logo ?? null,
     sold: Number(r.sold || 0),
     done: String(r.handover || r.done || 'TBA'),
-    beds: Array.isArray(r.beds) && r.beds.length ? r.beds : [2, 3],
-    coords: Array.isArray(r.coords) && r.coords.length === 2 ? (r.coords as [number, number]) : geo?.c || (isPune ? [18.5204, 73.8567] : [25.2048, 55.2708]),
+    beds: beds.length ? beds : [2, 3],
+    coords: coords || geo?.c || (isPune ? [18.5204, 73.8567] : [25.2048, 55.2708]),
     near: Array.isArray(r.near) && r.near.length ? r.near : geo?.n || NEAR_DEFAULT[market],
     amenities: Array.isArray(r.amenities) && r.amenities.length ? r.amenities : AMENITIES[market],
     gallery: gallery.length ? gallery : img ? [img] : [],
@@ -199,6 +216,11 @@ function mapListing(r: RawRow): Listing {
       ? 'Commercial'
       : 'Residential';
 
+  const videos = Array.isArray(r.videos) ? [...r.videos] : [];
+  if (r.video && !videos.some((v: any) => v?.url === r.video)) {
+    videos.unshift({ kind: 'mp4', url: String(r.video) });
+  }
+
   return {
     id: r.id,
     status: r.listingStatus === 'rent' ? 'rent' : 'buy',
@@ -225,6 +247,7 @@ function mapListing(r: RawRow): Listing {
     tag: String(r.tag || 'For Sale'),
     amt,
     aed,
+    videos,
   };
 }
 
@@ -236,7 +259,7 @@ export interface SiteContentValue {
   getListingById: (id: string) => Listing | undefined;
   getSimilarListings: (id: string, market: Market, n?: number) => Listing[];
   getDevelopers: (market?: Market) => Developer[];
-  getLeaders: () => Leader[];
+  getLeaders: (market?: Market) => Leader[];
   getTeamRoles: (market: Market) => [string, string][];
   getTestimonials: (market: Market) => Testimonial[];
   getArticles: (market: Market) => [string, string, string, string?][];
@@ -261,7 +284,7 @@ const defaultOffice = (m: Market): CmsOffice => ({
   email: SITE_LOCATION[m].email,
 });
 
-const FALLBACK_VALUE: SiteContentValue = {
+export const FALLBACK_VALUE: SiteContentValue = {
   loaded: {},
   getProjects: (market) =>
     !market || market === 'All'
@@ -298,7 +321,18 @@ const FALLBACK_VALUE: SiteContentValue = {
   settings: null,
 };
 
-const SiteContentContext = createContext<SiteContentValue>(FALLBACK_VALUE);
+export function mapService(r: RawRow): ServiceItem {
+  const iconName = VALID_ICONS.has(r.icon) ? (r.icon as IconName) : 'Home';
+  return [
+    String(r.title || ''),
+    iconName,
+    String(r.description || ''),
+    String(r.link || '/contact-us'),
+    String(r.image || r.img || ''),
+  ];
+}
+
+export const SiteContentContext = createContext<SiteContentValue>(FALLBACK_VALUE);
 
 export const useSiteContent = () => useContext(SiteContentContext);
 
@@ -330,34 +364,27 @@ export function SiteContentProvider({ children }: { children: React.ReactNode })
     if (!BASE) return;
     let cancelled = false;
 
-    const loadAll = async () => {
-      const results = await Promise.all(
-        PUBLIC_TYPES.map(async (type) => {
-          try {
-            const res = await fetch(`${BASE}/content/public/${type}`);
-            if (!res.ok) return [type, null] as const;
-            const data = await res.json();
-            if (data?.success && Array.isArray(data.rows)) {
-              return [type, data.rows as RawRow[]] as const;
-            }
-          } catch {
-            /* keep static fallback */
+    // Hydrate each public collection as soon as it resolves so critical Hero
+    // banners never wait behind slower collections (e.g. full properties/projects).
+    const loadAll = () => {
+      PUBLIC_TYPES.forEach(async (type) => {
+        try {
+          const res = await fetch(
+            `${BASE}/content/public/${type}`,
+            type === 'services' || type === 'banners' || type === 'team'
+              ? { cache: 'no-store' }
+              : undefined
+          );
+          if (!res.ok) return;
+          const data = await res.json();
+          if (!cancelled && data?.success && Array.isArray(data.rows)) {
+            setRaw((prev) => ({ ...prev, [type]: data.rows as RawRow[] }));
+            setLoaded((prev) => ({ ...prev, [type]: true }));
           }
-          return [type, null] as const;
-        })
-      );
-
-      if (cancelled) return;
-      const nextRaw: Record<string, RawRow[]> = {};
-      const nextLoaded: Record<string, boolean> = {};
-      for (const [type, rows] of results) {
-        if (rows !== null) {
-          nextRaw[type] = rows;
-          nextLoaded[type] = true;
+        } catch {
+          /* keep static fallback */
         }
-      }
-      setRaw((prev) => ({ ...prev, ...nextRaw }));
-      setLoaded((prev) => ({ ...prev, ...nextLoaded }));
+      });
     };
 
     const loadSettings = async () => {
@@ -436,11 +463,15 @@ export function SiteContentProvider({ children }: { children: React.ReactNode })
         return !m ? devs : devs.filter((d) => d.m === m);
       },
 
-      getLeaders: () => {
+      getLeaders: (m) => {
         if (!loaded.team) return staticLeaders;
-        const leaders = raw.team.filter(
-          (r) => r.kind === 'leader' || (r.quote && r.story)
-        );
+        const leaders = raw.team.filter((r) => {
+          const isLeaderOrPartner =
+            r.kind === 'leader' || r.kind === 'partner' || Boolean(r.quote && r.story);
+          if (!isLeaderOrPartner) return false;
+          if (!m) return true;
+          return matchesMarket(r.city || r.market, m);
+        });
         if (!leaders.length) return [];
         return leaders.map((r) => ({
           name: String(r.name || ''),
@@ -496,15 +527,7 @@ export function SiteContentProvider({ children }: { children: React.ReactNode })
         if (!loaded.services) return staticServices[m] || staticServices.Pune;
         return raw.services
           .filter((r) => matchesMarket(r.city ?? r.market, m))
-          .map((r) => {
-            const iconName = VALID_ICONS.has(r.icon) ? (r.icon as IconName) : 'Home';
-            return [
-              String(r.title || ''),
-              iconName,
-              String(r.description || ''),
-              String(r.link || '/contact-us'),
-            ] as ServiceItem;
-          });
+          .map(mapService);
       },
 
       getStats: (m) => {

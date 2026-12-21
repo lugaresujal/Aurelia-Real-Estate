@@ -16,7 +16,13 @@ export interface Filters{
 }
 
 export const LOCATIONS=[...new Set(listings.map(l=>l.loc))];
-export const locationsFor=(market:string)=>LOCATIONS.filter(l=>!market||(market==='Pune'?l.includes('Pune'):!l.includes('Pune')));
+/** Location options for the filters — pass the live CMS listings so new
+ *  admin-added locations show up without a frontend code change. */
+export const locationsFor=(market:string,source?:Listing[])=>{
+  const pool=source??listings;
+  const locs=[...new Set(pool.map(l=>l.loc))];
+  return locs.filter(l=>!market||(market==='Pune'?l.includes('Pune'):!l.includes('Pune')));
+};
 
 export function readFilters(g:(k:string)=>string):Filters{
   return {

@@ -123,7 +123,7 @@ export default function Properties() {
             <span>Location</span>
             <select value={f.loc} onChange={(e) => set({ loc: e.target.value })}>
               <option value="">Any location</option>
-              {locationsFor(market).map((l) => (
+              {locationsFor(market, marketListings).map((l) => (
                 <option key={l}>{l}</option>
               ))}
             </select>

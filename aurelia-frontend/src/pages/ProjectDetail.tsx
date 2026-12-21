@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import {
   MapPin, Phone, Check, ArrowRight, Waves, Dumbbell, Trees, Baby, Users,
   Car, ShieldCheck, Zap, Trophy, Film, Building2,
@@ -13,6 +13,8 @@ import { EnquiryForm } from '@/components/EnquiryForm';
 import { startPrice, unit } from '@/lib/format';
 import { useLocationContext } from '@/contexts/LocationContext';
 import { useSiteContent } from '@/contexts/SiteContentContext';
+import { useUserAuth } from '@/contexts/UserAuthContext';
+import { buildAuthRequiredUrl, savePendingFormContext } from '@/lib/pendingAuthAction';
 import { PAYMENT_PLANS } from '@/data/paymentPlans';
 import { ENQUIRY_FIELDS } from '@/data/forms';
 import { SITE } from '@/data/site';
@@ -442,7 +444,7 @@ function ProjectGallery({
   alt: string;
 }) {
   const rawPhotos: Media[] = (rawImgs || []).filter(Boolean).map((s) => ({ kind: 'img', src: s, thumb: s }));
-  const basePhotos: Media[] = (imgs || []).map((s) => ({ kind: 'img', src: A(s), thumb: A(s) })).filter((m) => Boolean(m.src));
+  const basePhotos: Media[] = (imgs || []).map((s): Media => ({ kind: 'img', src: A(s), thumb: A(s) })).filter((m) => Boolean(m.src));
   const seenSrc = new Set<string>();
   const photos: Media[] = [...rawPhotos, ...basePhotos].filter((m) => {
     if (seenSrc.has(m.src)) return false;
@@ -590,7 +592,9 @@ function ProjectGallery({
 
 export default function ProjectDetail() {
   const { id = '' } = useParams();
+  const { pathname, search } = useLocation();
   const { market } = useLocationContext();
+  const { isAuthenticated } = useUserAuth();
   const { getProjects } = useSiteContent();
   const navigate = useNavigate();
   const projects = getProjects();
@@ -685,8 +689,19 @@ export default function ProjectDetail() {
       </InnerPageBanner>
     );
 
-  const go = (s: string) =>
+  const go = (s: string) => {
+    if (s === 'enquire' && !isAuthenticated) {
+      const returnTo = `${pathname}${search}`;
+      savePendingFormContext({
+        formKey: `enquiry:project:${p.id}`,
+        returnTo,
+        sectionId: 'enquire',
+      });
+      navigate(buildAuthRequiredUrl(returnTo));
+      return;
+    }
     document.getElementById(s)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
 
   const u = unit(p);
   const bed = p.beds[fb];
@@ -761,7 +776,7 @@ export default function ProjectDetail() {
         <div>
           <small className="eb">About</small>
           <h2>{p.name}</h2>
-          <blockquote>“{p.quote}”</blockquote>
+          {p.quote && <blockquote>“{p.quote}”</blockquote>}
 
           <p>{aboutTxt.trim()}</p>
 
@@ -954,6 +969,7 @@ export default function ProjectDetail() {
             init={`Hi, please send me more details on ${p.name} in ${p.loc}.`}
             fields={ENQUIRY_FIELDS}
             propertyOrProject={`${p.name} (${p.loc})`}
+            contentId={p.id}
           />
         </div>
       </section>

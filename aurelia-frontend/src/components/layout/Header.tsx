@@ -16,6 +16,7 @@ import { SITE } from '@/data/site';
 import { useSaved } from '@/contexts/SavedContext';
 import { useLocationContext } from '@/contexts/LocationContext';
 import { useSiteContent } from '@/contexts/SiteContentContext';
+import { useUserAuth } from '@/contexts/UserAuthContext';
 import { useScrolled } from '@/hooks/useScrolled';
 import { useIsMobile } from '@/hooks/use-mobile';
 import CountrySelector from '@/components/layout/CountrySelector';
@@ -28,6 +29,7 @@ const LOGO_SHIFT = 8;
 export default function Header() {
   const { saved } = useSaved();
   const { market, locationInfo } = useLocationContext();
+  const { user, isAuthenticated, logout } = useUserAuth();
   const { loaded, getProjects } = useSiteContent();
   const { pathname, search } = useLocation();
   const sc = useScrolled();
@@ -151,9 +153,32 @@ export default function Header() {
           <Phone size={13} /> {locationInfo.phone.display}
         </a>
         <div className="top-auth hide-m">
-          <Link to="/login">
-            <User size={13} /> Account
-          </Link>
+          {isAuthenticated && user ? (
+            <>
+              <Link to="/account">
+                <User size={13} /> {user.name.split(' ')[0] || 'Account'}
+              </Link>
+              <span className="sep">|</span>
+              <button
+                type="button"
+                onClick={() => void logout()}
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  color: '#e6d6ae',
+                  font: 'inherit',
+                  cursor: 'pointer',
+                  padding: 0,
+                }}
+              >
+                Sign Out
+              </button>
+            </>
+          ) : (
+            <Link to="/login">
+              <User size={13} /> Account
+            </Link>
+          )}
         </div>
       </div>
 
@@ -199,9 +224,27 @@ export default function Header() {
           </div>
 
           <div className="auth-m show-m">
-            <Link to="/login" className="btn" onClick={closeMenus}>
-              <User size={14} /> Account
-            </Link>
+            {isAuthenticated && user ? (
+              <>
+                <Link to="/account" className="btn" onClick={closeMenus}>
+                  <User size={14} /> {user.name.split(' ')[0] || 'Account'}
+                </Link>
+                <button
+                  type="button"
+                  className="btn-o"
+                  onClick={() => {
+                    closeMenus();
+                    void logout();
+                  }}
+                >
+                  Sign Out
+                </button>
+              </>
+            ) : (
+              <Link to="/login" className="btn" onClick={closeMenus}>
+                <User size={14} /> Account
+              </Link>
+            )}
           </div>
 
           <Link to="/list-your-property" className="btn show-m" onClick={closeMenus}>

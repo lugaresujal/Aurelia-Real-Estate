@@ -26,6 +26,7 @@ export interface Listing{
   beds:number;baths:number;area:number;img:string;gallery:string[];furn:string;desc:string;
   amenities:string[];tag:string;title:string;amt:number;aed:number;
   category?:Category;bhk?:string;areaText?:string;dev?:string;done?:string;price?:number;
+  videos?:ProjectVideo[];
 }
 export interface Developer{n:string;m:Market;l?:string;w?:string}
 export type FieldType='text'|'email'|'tel'|'area'|'select';

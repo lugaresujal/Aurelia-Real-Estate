@@ -226,10 +226,10 @@ const CSS = `
 `;
 
 export default function Team() {
-  const { isPune } = useLocationContext();
+  const { market, isPune } = useLocationContext();
   const { loaded, getLeaders } = useSiteContent();
   const leadersList = loaded.team
-    ? getLeaders().map((l) => ({
+    ? getLeaders(market).map((l) => ({
         ...l,
         img:
           l.img === 'yashowner.png.jpeg'

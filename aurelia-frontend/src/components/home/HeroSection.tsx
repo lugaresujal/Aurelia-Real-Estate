@@ -1,7 +1,8 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ChevronDown, Search, SlidersHorizontal } from 'lucide-react';
 import { projects } from '@/data';
+import type { Market } from '@/data/types';
 import { A } from '@/lib/assets';
 import { locationsFor } from '@/lib/listingFilters';
 import { BUY_BANDS, PROPERTY_TYPES } from '@/lib/constants';
@@ -179,55 +180,113 @@ function MobileSelect({
   );
 }
 
+const HAS_CMS_API = Boolean(
+  ((import.meta.env.VITE_API_URL as string | undefined) || '').trim()
+);
+
+type HeroSlide = {
+  key: string;
+  market: Market;
+  id: string;
+  linkId: string;
+  name: string;
+  loc: string;
+  img: string;
+  video: string;
+  videoSrc: string;
+  eyebrow?: string;
+  title?: string;
+  subtitle?: string;
+  ctaLink: string;
+};
+
+function resolveHeroVideoSrc(rawVideo: string): string {
+  if (!rawVideo) return '';
+  if (rawVideo === 'pune-herosection-updated.mp4') return puneHeroupdated1;
+  if (/^https?:\/\//i.test(rawVideo)) return rawVideo;
+  return A(rawVideo) || rawVideo;
+}
+
 export default function HeroSection() {
   const nav = useNavigate();
   const { market, isPune } = useLocationContext();
-  const { loaded, getProjects, getBanners } = useSiteContent();
+  const { loaded, getProjects, getBanners, getListings } = useSiteContent();
   const isMobile = useIsMobile();
 
-  const heroIds = isPune
-    ? PUNE_HERO_PROJECT_IDS
-    : DUBAI_HERO_PROJECT_IDS;
+  const awaitingCmsBanners = HAS_CMS_API && !loaded.banners;
 
-  const heroVideos = isPune
-    ? PUNE_HERO_VIDEOS
-    : DUBAI_HERO_VIDEOS;
+  const buildSlidesForMarket = (m: Market): HeroSlide[] => {
+    if (awaitingCmsBanners) return [];
+    const mIsPune = m === 'Pune';
+    const heroIds = mIsPune ? PUNE_HERO_PROJECT_IDS : DUBAI_HERO_PROJECT_IDS;
+    const heroVideos = mIsPune ? PUNE_HERO_VIDEOS : DUBAI_HERO_VIDEOS;
+    const mProjects = getProjects(m);
+    const cmsHeroBanners = getBanners(m, 'hero');
 
-  const marketProjects = getProjects(market);
-  const cmsHeroBanners = getBanners(market, 'hero');
+    if (loaded.banners && cmsHeroBanners.length > 0) {
+      return cmsHeroBanners.map((b) => {
+        const linked = mProjects.find((p) => p.id === b.projectId);
+        const video = b.video || '';
+        return {
+          key: `${m}-${b.id}`,
+          market: m,
+          id: b.id,
+          linkId: b.projectId || linked?.id || b.id,
+          name: b.ctaLabel || linked?.name || b.title || '',
+          loc: linked?.loc || (mIsPune ? 'Pune, India' : 'Dubai, UAE'),
+          img: b.image || linked?.img || '',
+          video,
+          videoSrc: resolveHeroVideoSrc(video),
+          eyebrow: b.eyebrow,
+          title: b.title,
+          subtitle: b.subtitle,
+          ctaLink:
+            b.ctaLink ||
+            (b.projectId ? `/exclusive-projects/${b.projectId}` : '/exclusive-projects'),
+        };
+      });
+    }
 
-  const slides =
-    loaded.banners && cmsHeroBanners.length > 0
-      ? cmsHeroBanners.map((b) => {
-          const linked = marketProjects.find((p) => p.id === b.projectId);
-          return {
-            id: b.projectId || linked?.id || b.id,
-            name: b.ctaLabel || linked?.name || b.title || '',
-            loc: linked?.loc || (isPune ? 'Pune, India' : 'Dubai, UAE'),
-            img: b.image || linked?.img || '',
-            video: b.video || (b.projectId ? heroVideos[b.projectId] : '') || '',
-            eyebrow: b.eyebrow,
-            title: b.title,
-            subtitle: b.subtitle,
-            ctaLink: b.ctaLink || (b.projectId ? `/exclusive-projects/${b.projectId}` : '/exclusive-projects'),
-          };
-        })
-      : heroIds
-          .map((id) => marketProjects.find((p) => p.id === id) || projects.find((p) => p.id === id))
-          .filter((p): p is NonNullable<typeof p> => Boolean(p))
-          .map((p) => ({
-            id: p.id,
-            name: p.name,
-            loc: p.loc,
-            img: p.img,
-            video: heroVideos[p.id] ?? '',
-            eyebrow: undefined as string | undefined,
-            title: undefined as string | undefined,
-            subtitle: undefined as string | undefined,
-            ctaLink: `/exclusive-projects/${p.id}`,
-          }));
+    return heroIds
+      .map((id) => mProjects.find((p) => p.id === id) || projects.find((p) => p.id === id))
+      .filter((p): p is NonNullable<typeof p> => Boolean(p))
+      .map((p) => {
+        const video = heroVideos[p.id] ?? '';
+        return {
+          key: `${m}-${p.id}`,
+          market: m,
+          id: p.id,
+          linkId: p.id,
+          name: p.name,
+          loc: p.loc,
+          img: p.img,
+          video,
+          videoSrc: resolveHeroVideoSrc(video),
+          ctaLink: `/exclusive-projects/${p.id}`,
+        };
+      });
+  };
 
-  const [i, go] = useSlideshow(slides.length);
+  // Build slides for BOTH markets and keep their <video> elements mounted so
+  // switching between Pune and Dubai is instant without remounting/rebuffering.
+  const puneSlides = useMemo(
+    () => buildSlidesForMarket('Pune'),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [awaitingCmsBanners, loaded.banners, getProjects, getBanners]
+  );
+  const dubaiSlides = useMemo(
+    () => buildSlidesForMarket('Dubai'),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [awaitingCmsBanners, loaded.banners, getProjects, getBanners]
+  );
+
+  const slides = isPune ? puneSlides : dubaiSlides;
+  const allSlides = useMemo(
+    () => [...puneSlides, ...dubaiSlides],
+    [puneSlides, dubaiSlides]
+  );
+
+  const [i, go] = useSlideshow(Math.max(slides.length, 1));
   const [f, setF] = useState({
     loc: '',
     type: '',
@@ -236,31 +295,77 @@ export default function HeroSection() {
   });
 
   const [more, setMore] = useState(false);
+  const [readyVideos, setReadyVideos] = useState<Record<string, boolean>>({});
+  const [failedVideos, setFailedVideos] = useState<Record<string, boolean>>({});
   const bands = BUY_BANDS;
-  const availableLocations = locationsFor(market);
+  const availableLocations = locationsFor(market, getListings(market));
 
-  // Reset slide and filters when location changes.
+  const prevSlideKeyRef = useRef<string>('');
+  const prevMarketRef = useRef<Market>(market);
+
+  // Reset slide and filters only when the market tab actually changes.
   useEffect(() => {
+    if (prevMarketRef.current === market) return;
+    prevMarketRef.current = market;
     go(0);
     setF({ loc: '', type: '', min: '', max: '' });
-  }, [market]);
+  }, [market, go]);
 
-  // Video references.
-  const videoRefs = useRef<(HTMLVideoElement | null)[]>([]);
-
-  // Play active video and pause inactive videos.
+  // Clamp slide index if CMS banners shrink after delete.
   useEffect(() => {
-    videoRefs.current.forEach((video, index) => {
+    if (slides.length > 0 && i >= slides.length) {
+      go(0);
+    }
+  }, [slides.length, i, go]);
+
+  // Stable video refs keyed by slide.key so mobile/desktop resizes and market
+  // switches never collide or destroy buffered video elements.
+  const videoRefs = useRef<Record<string, HTMLVideoElement | null>>({});
+
+  const activeSlide = slides[i] || slides[0];
+  const activeKey = activeSlide?.key || '';
+
+  // Play active video and pause inactive videos without unnecessary resets.
+  useEffect(() => {
+    const slideChanged = prevSlideKeyRef.current !== activeKey;
+    prevSlideKeyRef.current = activeKey;
+
+    Object.entries(videoRefs.current).forEach(([key, video]) => {
       if (!video) return;
 
-      if (index === i) {
-        video.currentTime = 0;
-        video.play().catch(() => { });
-      } else {
+      if (key === activeKey) {
+        if (slideChanged && video.readyState >= 1 && video.ended) {
+          video.currentTime = 0;
+        }
+        if (video.paused) {
+          video.play().catch(() => { });
+        }
+      } else if (!video.paused) {
         video.pause();
       }
     });
-  }, [i, market]);
+  }, [activeKey, allSlides.length]);
+
+  // Resume active video seamlessly when returning to the browser tab.
+  useEffect(() => {
+    const onVisibility = () => {
+      if (document.visibilityState !== 'visible') return;
+      const activeVideo = activeKey ? videoRefs.current[activeKey] : null;
+      if (activeVideo && activeVideo.paused) {
+        activeVideo.play().catch(() => { });
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, [activeKey]);
+
+  const markVideoReady = (src: string) => {
+    setReadyVideos((prev) => (prev[src] ? prev : { ...prev, [src]: true }));
+  };
+
+  const markVideoFailed = (src: string) => {
+    setFailedVideos((prev) => (prev[src] ? prev : { ...prev, [src]: true }));
+  };
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -554,45 +659,51 @@ export default function HeroSection() {
         }
       `}</style>
 
-      {slides.map((s, k) => {
-        const videoSrc =
-          s.video === 'pune-herosection-updated.mp4'
-            ? puneHeroupdated1
-            : s.video
-            ? s.video.startsWith('http')
-              ? s.video
-              : A(s.video) || s.video
-            : heroVideos[s.id] ?? '';
+      {allSlides.map((s) => {
+        const isCurrent = s.key === activeKey;
+        const isPrimaryForMarket =
+          (s.market === 'Pune' && puneSlides[0]?.key === s.key) ||
+          (s.market === 'Dubai' && dubaiSlides[0]?.key === s.key);
+        const videoSrc = s.videoSrc;
+        const hasActiveVideo = Boolean(videoSrc) && !failedVideos[videoSrc];
+        const imgSrc = s.img ? A(s.img) : '';
+        const isReady = hasActiveVideo && Boolean(readyVideos[videoSrc]);
 
         return (
           <div
-            key={`${market}-${s.id}`}
-            className={'hs' + (k === i ? ' on' : '')}
-            style={{ backgroundImage: `url(${A(s.img)})` }}
+            key={s.key}
+            className={'hs' + (isCurrent ? ' on' : '')}
+            style={
+              !hasActiveVideo && imgSrc
+                ? { backgroundImage: `url(${imgSrc})` }
+                : undefined
+            }
             aria-hidden="true"
           >
-            {videoSrc && (
+            {hasActiveVideo && (
               <video
                 ref={el => {
-                  videoRefs.current[k] = el;
+                  videoRefs.current[s.key] = el;
+                  if (el && el.readyState >= 2) {
+                    markVideoReady(videoSrc);
+                  }
                 }}
                 src={videoSrc}
-                poster={A(s.img)}
+                autoPlay={isCurrent}
                 muted
                 loop
                 playsInline
-                preload={k === 0 ? 'auto' : 'metadata'}
+                preload={isCurrent || isPrimaryForMarket ? 'auto' : 'metadata'}
+                onLoadedData={() => markVideoReady(videoSrc)}
+                onCanPlay={() => markVideoReady(videoSrc)}
+                onPlaying={() => markVideoReady(videoSrc)}
+                onError={() => markVideoFailed(videoSrc)}
+                style={{
+                  opacity: isReady ? 1 : 0,
+                  transition: 'opacity 0.25s ease',
+                  ...(s.market === 'Pune' ? { filter: 'none' } : undefined),
+                }}
               />
-            )}
-
-            {isPune && (
-              <style>{`
-                .hero .hs.on video,
-                .hero .hs video {
-                  filter: none !important;
-                  opacity: 1 !important;
-                }
-              `}</style>
             )}
           </div>
         );
@@ -767,7 +878,7 @@ export default function HeroSection() {
 
       {currentSlide && (
         <div className="hcap">
-          <Link to={currentSlide.ctaLink || '/exclusive-projects/' + currentSlide.id}>
+          <Link to={currentSlide.ctaLink || '/exclusive-projects/' + currentSlide.linkId}>
             <b>{currentSlide.name}</b>
             <span>{currentSlide.loc}</span>
           </Link>

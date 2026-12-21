@@ -6,33 +6,7 @@ import { Reveal } from '@/components/ui/Reveal';
 import { SectionHead } from '@/components/ui/SectionHead';
 import { useLocationContext } from '@/contexts/LocationContext';
 import { useSiteContent } from '@/contexts/SiteContentContext';
-
-import serviceBg1 from '@/assets/images/service-bg-1.jpg';
-import serviceBg2 from '@/assets/images/service-bg-2.jpg';
-import serviceBg3 from '@/assets/images/service-bg-3.jpg';
-import serviceBg4 from '@/assets/images/service-bg-4.jpg';
-import serviceBg5 from '@/assets/images/service-bg-5.jpg';
-import serviceBg6 from '@/assets/images/service-bg-6.jpg';
-import servicepuneBg2 from '@/assets/images/godrej-river-crest-18.webp';
-
-const SERVICE_IMAGES = [
-  serviceBg1,
-  serviceBg2,
-  serviceBg3,
-  serviceBg4,
-  serviceBg5,
-  serviceBg6,
-];
-
-// Pune view: only card 02 (index 1) uses the new Pune image, rest unchanged.
-const PUNE_SERVICE_IMAGES = [
-  serviceBg1,
-  servicepuneBg2,
-  serviceBg3,
-  serviceBg4,
-  serviceBg5,
-  serviceBg6,
-];
+import { A } from '@/lib/assets';
 
 const ICONS: Record<IconName, React.ElementType> = { Home, KeyRound, Layers, Building2, UserRound, Globe };
 
@@ -270,7 +244,6 @@ export default function ServicesSection() {
   const { market, isPune } = useLocationContext();
   const { getServices: getSiteServices } = useSiteContent();
   const currentServices = getSiteServices(market) || getServices(market);
-  const images = isPune ? PUNE_SERVICE_IMAGES : SERVICE_IMAGES;
 
   return (
     <section className="w sec">
@@ -287,18 +260,21 @@ export default function ServicesSection() {
         />
       </Reveal>
       <div className="sv">
-        {currentServices.map(([t, ic, d, to], k) => {
-          const C = ICONS[ic];
-          const bgImg = images[k % images.length];
+        {currentServices.map(([t, ic, d, to, img], k) => {
+          const C = ICONS[ic] || Home;
+          const bgImg = img ? A(img) : '';
           return (
-            <Reveal key={t} d={k * 80}>
+            <Reveal key={`${market}-${t}-${k}`} d={k * 80}>
               <div className="sx-card" onMouseMove={onMove}>
-                <img
-                  src={bgImg}
-                  alt={t}
-                  className="sx-bg-img"
-                  loading="lazy"
-                />
+                {bgImg && (
+                  <img
+                    key={bgImg}
+                    src={bgImg}
+                    alt={t}
+                    className="sx-bg-img"
+                    loading="lazy"
+                  />
+                )}
                 <div className="sx-overlay" />
                 <div className="sx-card-top">
                   <div className="sx-ic">

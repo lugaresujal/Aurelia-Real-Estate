@@ -1,6 +1,8 @@
 import React from 'react';
 import { Routes, Route } from 'react-router-dom';
 import { SiteContentProvider } from '@/contexts/SiteContentContext';
+import { UserAuthProvider } from '@/contexts/UserAuthContext';
+import ProtectedRoute from '@/components/ProtectedRoute';
 import MainLayout from '@/layouts/MainLayout';
 import Index from '@/pages/Index';
 import Projects from '@/pages/Projects';
@@ -19,13 +21,16 @@ import Invest from '@/pages/Invest';
 import Insights from '@/pages/Insights';
 import Saved from '@/pages/Saved';
 import Auth from '@/pages/Auth';
+import ResetPassword from '@/pages/ResetPassword';
+import Account from '@/pages/Account';
 import NotFound from '@/pages/NotFound';
 
 export default function App() {
   return (
     <SiteContentProvider>
-      <Routes>
-        <Route element={<MainLayout />}>
+      <UserAuthProvider>
+        <Routes>
+          <Route element={<MainLayout />}>
           <Route path="/" element={<Index />} />
           <Route path="/exclusive-projects" element={<Projects />} />
           <Route path="/exclusive-projects/:id" element={<ProjectDetail />} />
@@ -45,9 +50,19 @@ export default function App() {
           <Route path="/login" element={<Auth />} />
           <Route path="/register" element={<Auth />} />
           <Route path="/create-account" element={<Auth />} />
+          <Route path="/reset-password" element={<ResetPassword />} />
+          <Route
+            path="/account"
+            element={
+              <ProtectedRoute>
+                <Account />
+              </ProtectedRoute>
+            }
+          />
           <Route path="*" element={<NotFound />} />
         </Route>
       </Routes>
+      </UserAuthProvider>
     </SiteContentProvider>
   );
 }

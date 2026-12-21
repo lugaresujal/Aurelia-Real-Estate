@@ -1,12 +1,18 @@
-import React, { useState } from 'react';
-import { Link } from 'react-router-dom';
+import React, { useEffect, useRef, useState } from 'react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { MapPin, Phone, Instagram, Send } from 'lucide-react';
 import { A } from '@/lib/assets';
 import { SITE } from '@/data/site';
 import { getFooterExplore, FOOTER_COMPANY } from '@/data/navigation';
-import { post } from '@/api/api';
+import { ApiRequestError, post } from '@/api/api';
 import { useLocationContext } from '@/contexts/LocationContext';
 import { useSiteContent } from '@/contexts/SiteContentContext';
+import { useUserAuth } from '@/contexts/UserAuthContext';
+import {
+  buildAuthRequiredUrl,
+  consumePendingFormContext,
+  savePendingFormContext,
+} from '@/lib/pendingAuthAction';
 import { buildWhatsAppUrl, openWhatsApp } from '@/lib/whatsapp';
 import { validateEmail } from '@/lib/validation';
 
@@ -55,6 +61,10 @@ const footerCss = `
 
 export default function Footer() {
   const { market, country, locationInfo } = useLocationContext();
+  const { isAuthenticated } = useUserAuth();
+  const { pathname, search } = useLocation();
+  const navigate = useNavigate();
+  const subFormRef = useRef<HTMLFormElement | null>(null);
   const { loaded, getOffices, getSocials, settings } = useSiteContent();
   const office = loaded.offices ? getOffices(market)[0] : undefined;
   const socials = loaded.socials ? getSocials(market) : [];
@@ -71,6 +81,24 @@ export default function Footer() {
   const [subState, setSubState] = useState<'idle' | 'sending' | 'error'>('idle');
   const [subMsg, setSubMsg] = useState('');
 
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    const pending = consumePendingFormContext('newsletter');
+    if (!pending) return;
+
+    const form = subFormRef.current;
+    if (form && pending.values?.email) {
+      const emailInput = form.elements.namedItem('email') as HTMLInputElement | null;
+      if (emailInput) emailInput.value = pending.values.email;
+    }
+
+    if (typeof document !== 'undefined') {
+      requestAnimationFrame(() => {
+        subFormRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+      });
+    }
+  }, [isAuthenticated]);
+
   const links = (items: [string, string][]) =>
     items.map(([t, to]) => (
       <Link key={t} to={to}>
@@ -85,6 +113,18 @@ export default function Footer() {
 
     const f = e.currentTarget;
     const email = String(new FormData(f).get('email') || '').trim();
+
+    if (!isAuthenticated) {
+      const returnTo = `${pathname}${search}`;
+      savePendingFormContext({
+        formKey: 'newsletter',
+        returnTo,
+        sectionId: 'footer-subscribe',
+        values: email ? { email } : undefined,
+      });
+      navigate(buildAuthRequiredUrl(returnTo));
+      return;
+    }
 
     const emailError = validateEmail(email);
     if (emailError) {
@@ -103,6 +143,18 @@ export default function Footer() {
       setSubMsg('Thank you for subscribing! You will receive our latest property updates.');
       f.reset();
     } catch (err) {
+      if (err instanceof ApiRequestError && err.status === 401) {
+        setSubState('idle');
+        const returnTo = `${pathname}${search}`;
+        savePendingFormContext({
+          formKey: 'newsletter',
+          returnTo,
+          sectionId: 'footer-subscribe',
+          values: email ? { email } : undefined,
+        });
+        navigate(buildAuthRequiredUrl(returnTo));
+        return;
+      }
       setSubState('error');
       setSubMsg(
         err instanceof Error && err.message
@@ -163,7 +215,13 @@ export default function Footer() {
           </p>
 
           <h6>Subscribe for latest properties</h6>
-          <form onSubmit={subscribe} className="sub" noValidate>
+          <form
+            ref={subFormRef}
+            id="footer-subscribe"
+            onSubmit={subscribe}
+            className="sub"
+            noValidate
+          >
             <input
               name="email"
               type="email"

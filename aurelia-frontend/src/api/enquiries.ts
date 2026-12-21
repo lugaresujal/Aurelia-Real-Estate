@@ -6,7 +6,8 @@ export type EnquiryType =
     | 'contact'
     | 'list-property'
     | 'management'
-    | 'career';
+    | 'career'
+    | 'schedule-visit';
 
 export interface EnquiryMeta {
     /** Selected country tab: 'Pune' (India) or 'Dubai'. */
@@ -15,6 +16,8 @@ export interface EnquiryMeta {
     country?: string;
     /** Property / project name (+ location) when submitted from a detail page. */
     propertyOrProject?: string;
+    /** CMS id of the project/property — lets the backend email include dynamic details. */
+    contentId?: string;
 }
 
 /** Sends any website form to the backend: POST {VITE_API_URL}/enquiries */
@@ -29,6 +32,7 @@ export const submitEnquiry = (
         market: meta.market,
         country: meta.country,
         propertyOrProject: meta.propertyOrProject,
+        contentId: meta.contentId,
         page: location.hash,
         at: new Date().toISOString(),
     });
