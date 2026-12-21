@@ -65,6 +65,7 @@ function startServer(port) {
       SMTP_USER: "",
       SMTP_PASS: "",
       AURELIA_SETTINGS_DISABLE: "1",
+      AURELIA_NOTIFICATIONS_DISABLE: "1", // test submissions never create CMS notifications
       AURELIA_CUSTOMER_CONFIRMATION: "true",
     },
     stdio: ["ignore", "pipe", "pipe"],
@@ -320,6 +321,20 @@ async function main() {
       console.log("  (skipping database-backed API flows — MongoDB not connected)\n");
     } else {
       const token = await login(port);
+      const userEmail = `log.customer.${stamp}@example.com`;
+      const regRes = await call(port, "POST", "/user-auth/register", {
+        body: {
+          name: "EmailLog Customer",
+          email: userEmail,
+          countryCode: "+91",
+          phone: "9823456781",
+          password: "TestUserPass99",
+          confirmPassword: "TestUserPass99",
+          acceptTerms: true,
+        },
+      });
+      assert.strictEqual(regRes.status, 201, JSON.stringify(regRes.body));
+      const userToken = regRes.body.token;
 
       const india = {
         type: "contact",
@@ -347,8 +362,8 @@ async function main() {
       };
 
       await test("website enquiry submissions are accepted", async () => {
-        const a = await call(port, "POST", "/enquiries", { body: india });
-        const b = await call(port, "POST", "/enquiries", { body: dubai });
+        const a = await call(port, "POST", "/enquiries", { token: userToken, body: india });
+        const b = await call(port, "POST", "/enquiries", { token: userToken, body: dubai });
         assert.strictEqual(a.status, 200, JSON.stringify(a.body));
         assert.strictEqual(b.status, 200, JSON.stringify(b.body));
         assert.strictEqual(a.body.email.subject, "New India Contact Enquiry – Aurelia Website");
@@ -357,6 +372,7 @@ async function main() {
 
       await test("newsletter subscriptions are accepted", async () => {
         const { status, body } = await call(port, "POST", "/subscribe", {
+          token: userToken,
           body: {
             email: `subscriber.${stamp}@example.com`,
             market: "Dubai",
@@ -439,9 +455,19 @@ async function main() {
         assert.strictEqual(byRecipient.status, 200);
         assert.ok(byRecipient.body.total >= 1);
         for (const row of byRecipient.body.logs) {
+          // Search covers recipient, subject, type, customer email and the
+          // referenced property/project — a notification's `to` is the team
+          // inbox while its customerEmail still carries the stamp.
           assert.ok(
             row.to.includes(`rohan.${stamp}`) ||
-              row.subject.toLowerCase().includes(`rohan.${stamp}`),
+              row.subject.toLowerCase().includes(`rohan.${stamp}`) ||
+              String(row.customerEmail || "").includes(`rohan.${stamp}`) ||
+              String(row.propertyOrProject || "").includes(`rohan.${stamp}`),
+            `unexpected search hit: ${JSON.stringify({
+              to: row.to,
+              subject: row.subject,
+              customerEmail: row.customerEmail,
+            })}`,
           );
         }
 
@@ -573,11 +599,12 @@ async function main() {
           "Last name": `Duplicate ${stamp}`,
           at: new Date().toISOString(),
         };
-        const first = await call(port, "POST", "/enquiries", { body: payload });
+        const first = await call(port, "POST", "/enquiries", { token: userToken, body: payload });
         const countBefore = (
           await call(port, "GET", `/email-logs?q=repeat.${stamp}&limit=50`, { token })
         ).body.total;
         const second = await call(port, "POST", "/enquiries", {
+          token: userToken,
           body: { ...payload, at: payload.at },
         });
 
@@ -598,7 +625,23 @@ async function main() {
   if (dbUp) {
     try {
       const EmailLog = require("../src/models/EmailLog");
-      await EmailLog.deleteMany({ to: marker });
+      const Enquiry = require("../src/models/Enquiry");
+      const Subscriber = require("../src/models/Subscriber");
+      const User = require("../src/models/User");
+      const stampRx = new RegExp(stamp, "i");
+      await Enquiry.deleteMany({ email: stampRx });
+      await Subscriber.deleteMany({ email: stampRx });
+      await EmailLog.deleteMany({
+        $or: [
+          { to: marker },
+          { to: stampRx },
+          { customerEmail: stampRx },
+          { subject: stampRx },
+          { text: stampRx },
+          { html: stampRx },
+        ],
+      });
+      await User.deleteMany({ email: { $regex: /^log\.customer\./ } });
       await mongoose.disconnect();
     } catch (e) {
       // best-effort cleanup

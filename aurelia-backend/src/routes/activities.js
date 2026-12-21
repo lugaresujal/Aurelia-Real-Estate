@@ -10,8 +10,20 @@
 const router = require("express").Router();
 const mongoose = require("mongoose");
 const { requireAuth } = require("../middleware/auth");
+const { notifyAdminActivity } = require("../services/notifications");
 
 const MAX_ENTRIES = 150;
+
+// Where the CMS should land when an admin activity notification is opened.
+const ACTIVITY_PATHS = {
+  enquiry: "/enquiries",
+  visit: "/site-visits",
+  lead: "/clients",
+  property: "/properties",
+  project: "/projects",
+  team: "/team",
+  subscriber: "/subscribers",
+};
 
 const activitySchema = new mongoose.Schema(
   {
@@ -77,6 +89,18 @@ router.post("/", requireAuth, async (req, res) => {
         await Activity.deleteMany({ _id: { $in: overflow.map((d) => d._id) } });
       }
     }
+
+    // Mirror important admin actions into the CMS bell (created/published/unpublished/deleted only).
+    notifyAdminActivity({
+      actor: doc.actor,
+      action: doc.action,
+      target: doc.target,
+      type: doc.type,
+      refId: typeof doc.id === "string" && doc.id ? doc.id : "",
+      targetPath: ACTIVITY_PATHS[doc.type] || "/",
+    }).catch((notifyError) => {
+      console.warn("[activities] notification skipped:", notifyError.message);
+    });
 
     return res.status(201).json({ success: true, row: toRow(doc) });
   } catch (err) {

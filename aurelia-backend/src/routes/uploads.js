@@ -14,7 +14,9 @@ const { requireAuth, requireEditor } = require("../middleware/auth");
 const { modelFor } = require("../models/content");
 
 const UPLOAD_DIR = path.resolve(__dirname, "..", "..", "uploads");
-const MAX_BYTES = 20 * 1024 * 1024; // 20 MB decoded
+const MAX_IMAGE_BYTES = 20 * 1024 * 1024; // 20 MB decoded
+const MAX_VIDEO_BYTES = 100 * 1024 * 1024; // 100 MB decoded
+const MAX_BYTES = MAX_IMAGE_BYTES; // backwards-compatible default (images)
 
 const MIME_EXT = {
   "image/png": ".png",
@@ -23,6 +25,8 @@ const MIME_EXT = {
   "image/gif": ".gif",
   "image/svg+xml": ".svg",
   "video/mp4": ".mp4",
+  "video/webm": ".webm",
+  "video/ogg": ".ogg",
 };
 
 function ensureDir() {
@@ -40,7 +44,12 @@ function decodePayload(payload) {
   }
   const buf = Buffer.from(b64, "base64");
   if (!buf.length) throw new Error("Could not decode upload.");
-  if (buf.length > MAX_BYTES) throw new Error("File is too large (max 20 MB).");
+  const isVideo = mime.startsWith("video/");
+  const max = isVideo ? MAX_VIDEO_BYTES : MAX_IMAGE_BYTES;
+  if (buf.length > max) {
+    const mb = Math.round(max / (1024 * 1024));
+    throw new Error(`File is too large (max ${mb} MB).`);
+  }
   return { mime, buf };
 }
 
@@ -48,7 +57,7 @@ function safeExt(name, mime) {
   const byMime = MIME_EXT[mime];
   if (byMime) return byMime;
   const byName = path.extname(String(name || "")).toLowerCase();
-  return /^\.(png|jpe?g|webp|gif|svg|mp4)$/.test(byName) ? byName : ".png";
+  return /^\.(png|jpe?g|webp|gif|svg|mp4|webm|ogg)$/.test(byName) ? byName : ".png";
 }
 
 router.post("/", requireAuth, requireEditor, async (req, res) => {

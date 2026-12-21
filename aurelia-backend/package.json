@@ -6,7 +6,7 @@
   "scripts": {
     "start": "node src/server.js",
     "dev": "nodemon src/server.js",
-    "test": "node tests/enquiry.test.js && node tests/settings.test.js && node tests/emailLog.test.js && node tests/content.test.js"
+    "test": "node tests/enquiry.test.js && node tests/settings.test.js && node tests/emailLog.test.js && node tests/content.test.js && node tests/contentEmail.test.js && node tests/userAuth.test.js && node tests/cmsAdmin.test.js"
   },
   "keywords": [
     "aurelia",

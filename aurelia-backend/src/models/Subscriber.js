@@ -27,6 +27,14 @@ const subscriberSchema = new mongoose.Schema(
             default: "",
         },
 
+        // Authenticated website customer account (`users` collection).
+        userId: {
+            type: mongoose.Schema.Types.ObjectId,
+            ref: "User",
+            default: null,
+            index: true,
+        },
+
         subscribedAt: {
             type: Date,
             default: Date.now,

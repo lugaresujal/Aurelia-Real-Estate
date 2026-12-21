@@ -10,10 +10,12 @@ const mongoose = require("mongoose");
 const router = require("express").Router();
 const Enquiry = require("../models/Enquiry");
 const { requireAuth, requireEditor, requireSuperAdmin } = require("../middleware/auth");
+const { requireUserAuth } = require("../middleware/userAuth");
 const { sendEnquiryEmail } = require("../services/enquiryEmail");
 const { parseCountryTab } = require("../lib/countryTab");
 const { validateEnquiry } = require("../lib/validateEnquiry");
 const { findRecent, rememberRecent } = require("../lib/dedupe");
+const { notifyEnquiry } = require("../services/notifications");
 
 const ALLOWED_TYPES = new Set([
   "property",
@@ -51,7 +53,7 @@ function sanitizeFields(raw) {
   return fields;
 }
 
-router.post("/", async (req, res) => {
+router.post("/", requireUserAuth, async (req, res) => {
   let savedEnquiry = null;
 
   try {
@@ -96,6 +98,13 @@ router.post("/", async (req, res) => {
         ? body.propertyOrProject.trim().slice(0, 300)
         : "";
 
+    // Optional CMS id of the project/property (sent by the detail pages) —
+    // used to enrich the notification email with dynamic database details.
+    const contentId =
+      typeof body.contentId === "string"
+        ? body.contentId.trim().slice(0, 120)
+        : "";
+
     const page =
       typeof body.page === "string"
         ? body.page.trim().slice(0, 300)
@@ -111,11 +120,14 @@ router.post("/", async (req, res) => {
       "market",
       "country",
       "propertyOrProject",
+      "contentId",
       "page",
       "at",
       "website",
       "Website",
       "Website URL",
+      "userId",
+      "userEmail",
     ]);
 
     const rest = {};
@@ -191,6 +203,9 @@ router.post("/", async (req, res) => {
       market,
       country,
       propertyOrProject,
+      contentId,
+      userId: req.user._id,
+      userEmail: req.user.email,
       name,
       email,
       phone,
@@ -199,14 +214,31 @@ router.post("/", async (req, res) => {
       page,
       submittedAt: new Date(at),
       emailStatus: "pending",
+      // Site Visit Requests: every website visit-form submission starts Pending.
+      ...(type === "schedule-visit"
+        ? {
+            visitStatus: "Pending",
+            visitHistory: [{ status: "Pending", at: new Date() }],
+          }
+        : {}),
+    });
+
+    // Persist the CMS bell notification (deduped by enquiry id, never blocks the response).
+    notifyEnquiry(savedEnquiry).catch((notifyError) => {
+      console.warn("[enquiries] notification skipped:", notifyError.message);
     });
 
     // Send notification email using the existing India/Dubai routing.
+    // contentId + origin let the email service look up the CMS
+    // project/property and include its dynamic details + detail-page URL.
+    const origin = `${req.protocol}://${req.get("host") || ""}`;
     const result = await sendEnquiryEmail({
       type,
       market,
       country,
       propertyOrProject,
+      contentId,
+      origin,
       fields,
       page,
       at,
@@ -319,7 +351,9 @@ function toRow(doc) {
 
 router.get("/", requireAuth, async (req, res) => {
   try {
-    const docs = await Enquiry.find({}).sort({ submittedAt: -1 }).limit(1000);
+    const includeVisits = String(req.query.includeVisits || "") === "true";
+    const filter = includeVisits ? {} : { type: { $ne: "schedule-visit" } };
+    const docs = await Enquiry.find(filter).sort({ submittedAt: -1 }).limit(1000);
     return res.json({ success: true, rows: docs.map(toRow) });
   } catch (err) {
     console.error("[enquiries] list failed:", err.message);
@@ -401,7 +435,10 @@ router.delete("/", requireAuth, requireEditor, async (req, res) => {
       if (req.admin.role !== "Super Admin") {
         return res.status(403).json({ success: false, message: "Only Super Admins can clear all enquiries." });
       }
-      const filter = {};
+      const filter =
+        String(req.query.includeVisits || "") === "true"
+          ? {}
+          : { type: { $ne: "schedule-visit" } };
       if (req.query.market === "Pune" || req.query.market === "Dubai") {
         filter.market = req.query.market;
       }

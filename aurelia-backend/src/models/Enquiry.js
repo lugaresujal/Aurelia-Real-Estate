@@ -27,6 +27,29 @@ const enquirySchema = new mongoose.Schema(
             default: "",
         },
 
+        // CMS id of the project/property the enquiry refers to (optional —
+        // sent by the detail pages so emails can include dynamic details).
+        contentId: {
+            type: String,
+            trim: true,
+            default: "",
+        },
+
+        // Authenticated website customer account (`users` collection).
+        userId: {
+            type: mongoose.Schema.Types.ObjectId,
+            ref: "User",
+            default: null,
+            index: true,
+        },
+
+        userEmail: {
+            type: String,
+            trim: true,
+            lowercase: true,
+            default: "",
+        },
+
         name: {
             type: String,
             trim: true,
@@ -112,6 +135,40 @@ const enquirySchema = new mongoose.Schema(
         interest: {
             type: String,
             default: "",
+        },
+
+        // --- Site Visit Requests (public visit form -> CMS section) ---
+        // Set to "Pending" on creation for type "schedule-visit" only.
+        visitStatus: {
+            type: String,
+            enum: ["Pending", "Accepted", "Cancelled"],
+        },
+        visitCancelReason: {
+            type: String,
+            default: "",
+        },
+        visitActionAt: {
+            type: Date,
+            default: null,
+        },
+        visitEmailStatus: {
+            type: String,
+            default: "",
+        },
+        visitEmailError: {
+            type: String,
+            default: "",
+        },
+        visitHistory: {
+            type: [
+                {
+                    _id: false,
+                    status: { type: String, required: true },
+                    at: { type: Date, default: Date.now },
+                    reason: { type: String, default: "" },
+                },
+            ],
+            default: [],
         },
     },
     {

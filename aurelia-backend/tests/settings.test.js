@@ -56,6 +56,7 @@ function startServer(port) {
       SMTP_PASS: "",
       // Settings tests intentionally run WITH settings enabled.
       AURELIA_SETTINGS_DISABLE: "",
+      AURELIA_NOTIFICATIONS_DISABLE: "1", // test submissions never create CMS notifications
     },
     stdio: ["ignore", "pipe", "pipe"],
   });

@@ -37,6 +37,14 @@ function dbReady() {
   return mongoose.connection.readyState === 1;
 }
 
+/**
+ * Test runs (npm test) submit synthetic enquiries — they must never create
+ * fake CMS notifications. Production behaviour is unchanged when unset.
+ */
+function notificationsDisabled() {
+  return process.env.AURELIA_NOTIFICATIONS_DISABLE === "1";
+}
+
 function toNotificationRow(doc) {
   if (!doc) return null;
   const obj = typeof doc.toObject === "function" ? doc.toObject() : { ...doc };
@@ -70,16 +78,18 @@ function broadcast(eventName, payload) {
 }
 
 async function getUnreadCounts() {
-  if (!dbReady()) return { total: 0, pune: 0, dubai: 0 };
-  const [total, pune, dubai] = await Promise.all([
+  if (!dbReady()) return { total: 0, pune: 0, dubai: 0, both: 0 };
+  const [total, pune, dubai, both] = await Promise.all([
     Notification.countDocuments({ read: false }),
     Notification.countDocuments({ read: false, market: "Pune" }),
     Notification.countDocuments({ read: false, market: "Dubai" }),
+    Notification.countDocuments({ read: false, market: "Both" }),
   ]);
-  return { total, pune, dubai };
+  return { total, pune, dubai, both };
 }
 
 async function createNotification(input) {
+  if (notificationsDisabled()) return null;
   if (!dbReady()) return null;
   try {
     if (input.dedupeKey) {
@@ -123,23 +133,46 @@ async function notifyEnquiry(enquiryDoc) {
   const title = TYPE_TITLES[type] || (isVisit ? "New Site Visit Request" : "New Website Enquiry");
   const enquiryType = TYPE_LABELS[type] || type;
 
+  const customerName =
+    enquiryDoc.name ||
+    fields["Full name"] ||
+    fields["Name"] ||
+    [fields["First name"], fields["Last name"]].filter(Boolean).join(" ") ||
+    "";
+  const phone =
+    enquiryDoc.phone || fields["Mobile"] || fields["Phone"] || fields["Phone Number"] || "";
+  const email = enquiryDoc.email || fields["Email"] || fields.email || "";
+  const message =
+    enquiryDoc.message ||
+    fields["Message"] ||
+    fields.message ||
+    fields["Tell us about yourself"] ||
+    fields["Additional details (optional)"] ||
+    "";
+
   return createNotification({
     dedupeKey: id ? `enquiry:${id}` : undefined,
     category,
     type,
     title,
-    customerName: enquiryDoc.name || fields["Full name"] || "",
-    phone: enquiryDoc.phone || "",
-    email: enquiryDoc.email || "",
+    customerName,
+    phone,
+    email,
     enquiryType,
     propertyOrProject: enquiryDoc.propertyOrProject || "",
     country,
     market,
-    message: enquiryDoc.message || "",
+    message,
     fields,
     source: enquiryDoc.source || "Website form",
     page: enquiryDoc.page || "",
-    targetPath: id ? `/enquiries?open=${encodeURIComponent(id)}` : "/enquiries",
+    targetPath: isVisit
+      ? id
+        ? `/site-visits?open=${encodeURIComponent(id)}`
+        : "/site-visits"
+      : id
+        ? `/enquiries?open=${encodeURIComponent(id)}`
+        : "/enquiries",
     refId: id,
     refCollection: "enquiries",
     submittedAt: enquiryDoc.submittedAt || enquiryDoc.createdAt || new Date(),
@@ -215,7 +248,10 @@ async function notifySiteVisit(visitDoc) {
 async function notifyAdminActivity({ actor, action, target, type, refId, targetPath }) {
   const act = String(action || "").toLowerCase();
   if (!["created", "published", "unpublished", "deleted"].includes(act)) return null;
+  const now = Date.now();
   return createNotification({
+    // Same admin action on the same record within one minute never duplicates.
+    dedupeKey: `activity:${type || "content"}:${act}:${refId || target || "item"}:${Math.floor(now / 60000)}`,
     category: "activity",
     type: type || "admin",
     title: `Admin ${act}: ${target || type || "record"}`,

@@ -69,6 +69,48 @@ async function uniqueId(Model, desired) {
   return candidate;
 }
 
+// Light validation for the two dynamic listing types (projects / properties).
+// The schema is schemaless, so guard the fields the website actually reads.
+const MARKET_VALUES = ["Pune", "Dubai", "Both"];
+const LIST_KEYS = {
+  projects: ["gallery", "amenities", "beds", "near", "videos", "highlights"],
+  properties: ["gallery", "amenities", "videos", "highlights", "near", "floorPlans"],
+};
+
+function validateListingBody(type, body) {
+  if (type !== "projects" && type !== "properties") return null;
+
+  for (const key of LIST_KEYS[type]) {
+    if (body[key] != null && body[key] !== "" && !Array.isArray(body[key])) {
+      return `${key} must be a list.`;
+    }
+  }
+
+  for (const key of ["city", "market"]) {
+    const v = body[key];
+    if (v != null && v !== "" && !MARKET_VALUES.includes(v)) {
+      return "Market must be Pune, Dubai or Both.";
+    }
+  }
+
+  if (type === "projects" && body.coords != null && body.coords !== "") {
+    const c = body.coords;
+    const ok =
+      (Array.isArray(c) && c.length === 2 && c.every((n) => Number.isFinite(Number(n)))) ||
+      (typeof c === "string" && /^-?\d{1,3}(\.\d+)?\s*,\s*-?\d{1,3}(\.\d+)?$/.test(c.trim()));
+    if (!ok) return 'coords must be [lat, lng] or "lat, lng".';
+  }
+
+  if (type === "projects" && body.sold != null && body.sold !== "") {
+    const sold = Number(body.sold);
+    if (!Number.isFinite(sold) || sold < 0 || sold > 100) {
+      return "sold must be a number between 0 and 100.";
+    }
+  }
+
+  return null;
+}
+
 // ---------------------------------------------------------------- public
 router.get("/public/:type", async (req, res) => {
   try {
@@ -161,6 +203,20 @@ router.post("/:type", requireAuth, requireEditor, async (req, res) => {
     if (body.status && !["Draft", "Published"].includes(body.status)) {
       return res.status(400).json({ success: false, message: "Status must be Draft or Published." });
     }
+    const invalid = validateListingBody(type, body);
+    if (invalid) {
+      return res.status(400).json({ success: false, message: invalid });
+    }
+    if (type === "team") {
+      const chosen = body.city ?? body.market;
+      if (chosen != null && chosen !== "") {
+        if (!MARKET_VALUES.includes(chosen)) {
+          return res.status(400).json({ success: false, message: "Market must be Pune, Dubai or Both." });
+        }
+        body.city = chosen;
+        body.market = chosen;
+      }
+    }
     if (!body.status) body.status = "Published";
     if (body.active == null) body.active = true;
     if (body.order == null) body.order = 0;
@@ -205,6 +261,25 @@ router.put("/:type/:id", requireAuth, requireEditor, async (req, res) => {
 
     if (body.status != null && !["Draft", "Published"].includes(body.status)) {
       return res.status(400).json({ success: false, message: "Status must be Draft or Published." });
+    }
+    const invalid = validateListingBody(type, body);
+    if (invalid) {
+      return res.status(400).json({ success: false, message: invalid });
+    }
+    if (type === "team") {
+      const chosen =
+        body.city !== undefined && body.city !== doc.city
+          ? body.city
+          : body.market !== undefined && body.market !== doc.market
+          ? body.market
+          : body.city ?? body.market;
+      if (chosen != null && chosen !== "") {
+        if (!MARKET_VALUES.includes(chosen)) {
+          return res.status(400).json({ success: false, message: "Market must be Pune, Dubai or Both." });
+        }
+        body.city = chosen;
+        body.market = chosen;
+      }
     }
     if (body.status === "Published" && body.active === undefined && doc.status === "Draft") {
       body.active = true;

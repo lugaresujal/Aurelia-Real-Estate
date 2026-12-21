@@ -1,13 +1,22 @@
 /**
  * Email Logs API for the CMS Email Logs module.
  *
- * GET /email-logs         — paginated list + statistics  [any admin]
- * GET /email-logs/stats   — statistics only               [any admin]
- * GET /email-logs/:id     — single record with full body  [any admin]
+ * GET    /email-logs         — paginated list + statistics  [any admin]
+ * GET    /email-logs/stats   — statistics only               [any admin]
+ * GET    /email-logs/:id     — single record with full body  [any admin]
+ * PATCH  /email-logs/:id     — edit editable fields          [any admin]
+ * DELETE /email-logs         — permanently delete ALL records [any admin]
+ * DELETE /email-logs/:id     — permanently delete one record [any admin]
  *
  * Every response is built from the `emailLogs` MongoDB collection written by
  * src/services/emailLog.js. Inputs are validated and sanitised, and no
  * secrets (SMTP credentials, API keys) are ever exposed.
+ *
+ * Editable fields are limited to operator-correctable content (recipient,
+ * sender, subject, status, note, type label). System-generated fields —
+ * _id, attemptKey, message ID, error/delivery history, attempted/completed
+ * and creation timestamps, html/text bodies — are never accepted from the
+ * client so the audit trail cannot be rewritten.
  */
 
 const router = require("express").Router();
@@ -90,7 +99,14 @@ function parseQuery(raw) {
 
     if (q) {
         const re = new RegExp(escapeRegex(q), "i");
-        match.$or = [{ to: re }, { subject: re }, { typeLabel: re }, { type: re }];
+        match.$or = [
+            { to: re },
+            { subject: re },
+            { typeLabel: re },
+            { type: re },
+            { propertyOrProject: re },
+            { customerEmail: re },
+        ];
     }
 
     if (countryRaw && countryRaw !== "all") {
@@ -147,6 +163,8 @@ function shapeRow(doc) {
         error: doc.error,
         note: doc.note,
         refId: doc.refId,
+        customerEmail: doc.customerEmail,
+        propertyOrProject: doc.propertyOrProject,
         attemptedAt: doc.attemptedAt,
         completedAt: doc.completedAt,
         createdAt: doc.createdAt,
@@ -265,6 +283,176 @@ router.get("/:id", requireAuth, async (req, res) => {
         return res.status(500).json({
             success: false,
             message: "Could not load the email details. Try again.",
+        });
+    }
+});
+
+// --------------------------------------------------------------- update
+// Only operator-correctable content is editable; everything system-generated
+// (ids, timestamps, message ids, error/delivery history, bodies) is rejected.
+const EDITABLE_FIELDS = new Set(["to", "from", "subject", "status", "note", "typeLabel"]);
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const MAX_TO = 320;
+const MAX_FROM = 320;
+const MAX_SUBJECT = 500;
+const MAX_NOTE = 500;
+const MAX_TYPE_LABEL = 120;
+
+function pickEditableUpdates(body, errors) {
+    const updates = {};
+    if (!body || typeof body !== "object") return updates;
+
+    const has = (key) => Object.prototype.hasOwnProperty.call(body, key);
+
+    if (has("to")) {
+        const to = String(body.to ?? "").trim().toLowerCase().slice(0, MAX_TO);
+        if (!to || !EMAIL_RE.test(to)) errors.push("Recipient must be a valid email address.");
+        else updates.to = to;
+    }
+    if (has("from")) {
+        updates.from = String(body.from ?? "").trim().slice(0, MAX_FROM);
+    }
+    if (has("subject")) {
+        const subject = String(body.subject ?? "").trim().slice(0, MAX_SUBJECT);
+        if (!subject) errors.push("Subject is required.");
+        else updates.subject = subject;
+    }
+    if (has("status")) {
+        const status = String(body.status ?? "").trim().toLowerCase();
+        if (!EmailLog.STATUSES.includes(status)) errors.push("Unknown email status.");
+        else updates.status = status;
+    }
+    if (has("note")) {
+        updates.note = String(body.note ?? "").trim().slice(0, MAX_NOTE);
+    }
+    if (has("typeLabel")) {
+        updates.typeLabel =
+            String(body.typeLabel ?? "").trim().slice(0, MAX_TYPE_LABEL) || "General Enquiry";
+    }
+
+    return updates;
+}
+
+router.patch("/:id", requireAuth, async (req, res) => {
+    try {
+        const { id } = req.params;
+
+        if (!mongoose.isValidObjectId(id)) {
+            return badRequest(res, "Invalid email log id.");
+        }
+
+        if (!dbReady()) {
+            return res.status(503).json({
+                success: false,
+                message: "Email logs are unavailable — the database is not connected.",
+            });
+        }
+
+        const body = req.body && typeof req.body === "object" ? req.body : {};
+        const errors = [];
+        const updates = pickEditableUpdates(body, errors);
+
+        // Ignore unknown/system fields — but complain when nothing editable arrived.
+        const clientSentEditable = Object.keys(body).some((key) => EDITABLE_FIELDS.has(key));
+        if (!clientSentEditable) {
+            return badRequest(
+                res,
+                "No editable fields were provided. Recipient, sender, subject, status, note and type label are editable."
+            );
+        }
+        if (errors.length > 0) {
+            return badRequest(res, errors[0]);
+        }
+        if (Object.keys(updates).length === 0) {
+            return badRequest(res, "No editable fields were provided.");
+        }
+
+        const log = await EmailLog.findByIdAndUpdate(
+            id,
+            { $set: updates },
+            { new: true, runValidators: true }
+        ).lean();
+
+        if (!log) {
+            return res.status(404).json({
+                success: false,
+                message: "That email log record no longer exists.",
+            });
+        }
+
+        return res.json({ success: true, log });
+    } catch (err) {
+        console.error("[emailLogs] Update failed:", err.message);
+        return res.status(500).json({
+            success: false,
+            message: "Could not update the email log. Try again.",
+        });
+    }
+});
+
+// ----------------------------------------------------------- delete all
+// Deletes every document in the `emailLogs` collection (and nothing else —
+// EmailLog is the only model touched, so enquiries/subscribers/notifications
+// are unaffected). Intended for the CMS "Delete All" action after an
+// explicit admin confirmation.
+router.delete("/", requireAuth, async (req, res) => {
+    try {
+        if (!dbReady()) {
+            return res.status(503).json({
+                success: false,
+                message: "Email logs are unavailable — the database is not connected.",
+            });
+        }
+
+        const result = await EmailLog.deleteMany({});
+        return res.json({
+            success: true,
+            deletedCount: result.deletedCount || 0,
+            message: "All email logs permanently deleted.",
+        });
+    } catch (err) {
+        console.error("[emailLogs] Delete all failed:", err.message);
+        return res.status(500).json({
+            success: false,
+            message: "Could not delete the email logs. Try again.",
+        });
+    }
+});
+
+// --------------------------------------------------------------- delete
+router.delete("/:id", requireAuth, async (req, res) => {
+    try {
+        const { id } = req.params;
+
+        if (!mongoose.isValidObjectId(id)) {
+            return badRequest(res, "Invalid email log id.");
+        }
+
+        if (!dbReady()) {
+            return res.status(503).json({
+                success: false,
+                message: "Email logs are unavailable — the database is not connected.",
+            });
+        }
+
+        const log = await EmailLog.findByIdAndDelete(id).lean();
+        if (!log) {
+            return res.status(404).json({
+                success: false,
+                message: "That email log record no longer exists.",
+            });
+        }
+
+        return res.json({
+            success: true,
+            id,
+            message: "Email log permanently deleted.",
+        });
+    } catch (err) {
+        console.error("[emailLogs] Delete failed:", err.message);
+        return res.status(500).json({
+            success: false,
+            message: "Could not delete the email log. Try again.",
         });
     }
 });

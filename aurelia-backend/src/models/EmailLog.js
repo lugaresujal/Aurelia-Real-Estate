@@ -116,6 +116,19 @@ const emailLogSchema = new mongoose.Schema(
             default: "",
         },
 
+        // Customer who submitted the enquiry (the `to` above is the
+        // configured team recipient for notification-scope emails).
+        customerEmail: {
+            type: String,
+            default: "",
+        },
+
+        // Project / property the enquiry refers to (CMS title, dynamic).
+        propertyOrProject: {
+            type: String,
+            default: "",
+        },
+
         attemptedAt: {
             type: Date,
             default: Date.now,
@@ -136,6 +149,8 @@ emailLogSchema.index({ createdAt: -1 });
 emailLogSchema.index({ status: 1, createdAt: -1 });
 emailLogSchema.index({ country: 1, createdAt: -1 });
 emailLogSchema.index({ to: 1, createdAt: -1 });
+emailLogSchema.index({ propertyOrProject: 1, createdAt: -1 });
+emailLogSchema.index({ customerEmail: 1, createdAt: -1 });
 
 module.exports =
     mongoose.models.EmailLog ||

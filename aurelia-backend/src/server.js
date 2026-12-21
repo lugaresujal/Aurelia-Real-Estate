@@ -10,13 +10,16 @@ const connectDB = require("./config/db");
 const enquiriesRouter = require("./routes/enquiries");
 const subscribeRouter = require("./routes/subscribe");
 const authRouter = require("./routes/auth");
+const userAuthRouter = require("./routes/userAuth");
 const settingsRouter = require("./routes/settings");
 const emailLogsRouter = require("./routes/emailLogs");
 const contentRouter = require("./routes/content");
 const uploadsRouter = require("./routes/uploads");
 const adminsRouter = require("./routes/admins");
+const customersRouter = require("./routes/customers");
 const activitiesRouter = require("./routes/activities");
 const notificationsRouter = require("./routes/notifications");
+const visitRequestsRouter = require("./routes/visitRequests");
 const { rateLimit } = require("./middleware/rateLimit");
 const { seedAdminFromEnv } = require("./services/bootstrap");
 
@@ -60,9 +63,9 @@ app.use(cors({
   credentials: true,
 }));
 
-// Image/video uploads can be large — parse those bodies with a bigger limit
+// Image/video uploads can be large â€” parse those bodies with a bigger limit
 // BEFORE the global 100kb parser (the first matching parser wins).
-app.use("/uploads", express.json({ limit: "25mb" }));
+app.use("/uploads", express.json({ limit: "150mb" }));
 
 app.use(express.json({ limit: "100kb" }));
 
@@ -71,7 +74,7 @@ const enquiryLimiter = rateLimit({
   max: Number(process.env.ENQUIRY_RATE_LIMIT || 6),
 });
 
-// Public form submissions only — admin GET/PUT/DELETE must not be throttled.
+// Public form submissions only â€” admin GET/PUT/DELETE must not be throttled.
 const onlyPost = (limiter) => (req, res, next) =>
   req.method === "POST" ? limiter(req, res, next) : next();
 
@@ -108,8 +111,13 @@ app.use("/enquiries", onlyPost(enquiryLimiter), enquiriesRouter);
 app.use("/subscribe", onlyPost(enquiryLimiter), subscribeRouter);
 app.use("/auth/login", authLimiter);
 app.use("/auth", authRouter);
+app.use("/user-auth/login", authLimiter);
+app.use("/user-auth/register", authLimiter);
+app.use("/user-auth/forgot-password", authLimiter);
+app.use("/user-auth", userAuthRouter);
 app.use("/settings", settingsRouter);
 app.use("/email-logs", emailLogsRouter);
+app.use("/visit-requests", visitRequestsRouter);
 app.use("/content", contentRouter);
 app.use("/uploads", uploadsRouter);
 app.use("/uploads", require("express").static(uploadsRouter.UPLOAD_DIR));
@@ -124,6 +132,7 @@ app.use(
   )
 );
 app.use("/admins", adminsRouter);
+app.use("/customers", customersRouter);
 app.use("/activities", activitiesRouter);
 app.use("/notifications", notificationsRouter);
 
@@ -167,8 +176,8 @@ const startServer = async () => {
 
   app.listen(PORT, () => {
     console.log(`Aurelia backend running on port ${PORT}`);
-    console.log(`India (Pune) enquiries → ${indiaEmail}`);
-    console.log(`Dubai enquiries → ${dubaiEmail}`);
+    console.log(`India (Pune) enquiries â†’ ${indiaEmail}`);
+    console.log(`Dubai enquiries â†’ ${dubaiEmail}`);
 
     console.log(
       isSmtpConfigured

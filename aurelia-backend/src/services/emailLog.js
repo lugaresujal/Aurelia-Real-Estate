@@ -75,6 +75,8 @@ function normalize(entry) {
         error: text(entry.error).trim().slice(0, MAX_ERROR),
         note: text(entry.note).trim().slice(0, MAX_NOTE),
         refId: text(entry.refId).trim().slice(0, 60),
+        customerEmail: text(entry.customerEmail).trim().toLowerCase().slice(0, 320),
+        propertyOrProject: text(entry.propertyOrProject).trim().slice(0, 300),
         attemptedAt,
         completedAt:
             entry.completedAt && !Number.isNaN(Date.parse(entry.completedAt))

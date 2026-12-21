@@ -10,12 +10,14 @@ const mongoose = require("mongoose");
 const router = require("express").Router();
 const Subscriber = require("../models/Subscriber");
 const { requireAuth, requireEditor } = require("../middleware/auth");
+const { requireUserAuth } = require("../middleware/userAuth");
 const { sendEnquiryEmail } = require("../services/enquiryEmail");
 const { parseCountryTab } = require("../lib/countryTab");
 const { validateEmail } = require("../lib/validateEnquiry");
 const { findRecent, rememberRecent } = require("../lib/dedupe");
+const { notifySubscriber } = require("../services/notifications");
 
-router.post("/", async (req, res) => {
+router.post("/", requireUserAuth, async (req, res) => {
   let savedSubscriber = null;
 
   try {
@@ -74,6 +76,7 @@ router.post("/", async (req, res) => {
         : "";
 
     // Reuse an existing subscriber instead of creating duplicate records.
+    let isNewSubscriber = false;
     savedSubscriber = await Subscriber.findOne({
       email,
       market,
@@ -87,9 +90,11 @@ router.post("/", async (req, res) => {
           market,
           country,
           page,
+          userId: req.user._id,
           subscribedAt: new Date(),
           emailStatus: "pending",
         });
+        isNewSubscriber = true;
       } catch (createError) {
         // Handle simultaneous submissions protected by the unique index.
         if (createError.code === 11000) {
@@ -103,6 +108,11 @@ router.post("/", async (req, res) => {
         }
       }
     }
+
+    // Persist the CMS bell notification (deduped, never blocks the response).
+    notifySubscriber(savedSubscriber, { isNew: isNewSubscriber }).catch((notifyError) => {
+      console.warn("[subscribe] notification skipped:", notifyError.message);
+    });
 
     const result = await sendEnquiryEmail({
       type: "newsletter",
@@ -127,15 +137,20 @@ router.post("/", async (req, res) => {
         ? "dev"
         : "sent";
 
+    const updateSet = {
+      emailStatus,
+      emailTo: result.to || "",
+      emailSubject: result.subject || "",
+      emailError: "",
+    };
+    if (!savedSubscriber.userId && req.user && req.user._id) {
+      updateSet.userId = req.user._id;
+    }
+
     await Subscriber.updateOne(
       { _id: savedSubscriber._id },
       {
-        $set: {
-          emailStatus,
-          emailTo: result.to || "",
-          emailSubject: result.subject || "",
-          emailError: "",
-        },
+        $set: updateSet,
       }
     );
 

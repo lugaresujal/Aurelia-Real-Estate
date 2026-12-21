@@ -7,7 +7,7 @@
  *   PATCH  /notifications/read-all     — mark all (or one market) as read (auth)
  *   PATCH  /notifications/:id/read     — mark single notification read/unread (auth)
  *   DELETE /notifications/:id          — delete a notification (auth)
- *   DELETE /notifications              — bulk delete or clear read notifications (auth)
+ *   DELETE /notifications              — bulk delete / delete all notifications (auth)
  */
 
 const router = require("express").Router();
@@ -69,7 +69,7 @@ router.get("/stream", async (req, res) => {
   if (typeof res.flushHeaders === "function") res.flushHeaders();
 
   const removeClient = addSseClient(res);
-  const unread = await getUnreadCounts().catch(() => ({ total: 0, pune: 0, dubai: 0 }));
+  const unread = await getUnreadCounts().catch(() => ({ total: 0, pune: 0, dubai: 0, both: 0 }));
   res.write(`event: connected\ndata: ${JSON.stringify({ unread })}\n\n`);
 
   const heartbeat = setInterval(() => {
@@ -110,7 +110,7 @@ router.get("/", requireAuth, async (req, res) => {
         total: 0,
         page: 1,
         pages: 1,
-        unread: { total: 0, pune: 0, dubai: 0 },
+        unread: { total: 0, pune: 0, dubai: 0, both: 0 },
         database: "disconnected",
       });
     }
@@ -243,23 +243,37 @@ router.delete("/:id", requireAuth, async (req, res) => {
 
 router.delete("/", requireAuth, async (req, res) => {
   try {
+    const deleteAll =
+      String(req.query.all || "") === "true" || String(req.query.scope || "") === "all";
     const ids = String(req.query.ids || "")
       .split(",")
       .map((s) => s.trim())
       .filter((id) => mongoose.Types.ObjectId.isValid(id));
 
     let result;
-    if (ids.length) {
+    let action = "bulk-deleted";
+    if (deleteAll) {
+      result = await Notification.deleteMany({});
+      action = "deleted-all";
+    } else if (ids.length) {
       result = await Notification.deleteMany({ _id: { $in: ids } });
     } else if (String(req.query.scope || "") === "read") {
       result = await Notification.deleteMany({ read: true });
     } else {
-      return res.status(400).json({ success: false, message: "Specify ids or scope=read." });
+      return res.status(400).json({
+        success: false,
+        message: "Specify all=true, ids, or scope=read.",
+      });
     }
 
     const unread = await getUnreadCounts();
-    broadcast("refresh", { action: "bulk-deleted", unread });
-    return res.json({ success: true, deleted: result.deletedCount || 0, unread });
+    broadcast("refresh", { action, unread });
+    return res.json({
+      success: true,
+      deleted: result.deletedCount || 0,
+      unread,
+      ...(deleteAll ? { message: "All notifications deleted permanently." } : {}),
+    });
   } catch (err) {
     console.error("[notifications] bulk delete failed:", err.message);
     return res.status(500).json({ success: false, message: "Could not delete notifications." });

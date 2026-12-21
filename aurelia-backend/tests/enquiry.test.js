@@ -97,6 +97,7 @@ function startServer(port, env = {}) {
       SMTP_USER: "", // dev transport — never send real email from tests
       SMTP_PASS: "",
       AURELIA_SETTINGS_DISABLE: "1", // env-only routing — never touch settings
+      AURELIA_NOTIFICATIONS_DISABLE: "1", // test submissions never create CMS notifications
       ...env,
     },
     stdio: ["ignore", "pipe", "pipe"],
@@ -106,7 +107,7 @@ function startServer(port, env = {}) {
   return child;
 }
 
-async function waitForServer(port, attempts = 130) {
+async function waitForServer(port, attempts = 250) {
   for (let i = 0; i < attempts; i += 1) {
     try {
       const res = await fetch(`http://localhost:${port}/health`);
@@ -119,10 +120,14 @@ async function waitForServer(port, attempts = 130) {
   throw new Error(`Server on port ${port} did not start`);
 }
 
-async function post(port, pathName, body) {
+let defaultCustomerToken = "";
+
+async function post(port, pathName, body, token = defaultCustomerToken) {
+  const headers = { "Content-Type": "application/json" };
+  if (token) headers.Authorization = `Bearer ${token}`;
   const res = await fetch(`http://localhost:${port}${pathName}`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers,
     body: JSON.stringify(body),
   });
   let json = null;
@@ -132,6 +137,27 @@ async function post(port, pathName, body) {
     // ignore
   }
   return { status: res.status, body: json };
+}
+
+async function registerCustomer(port, email) {
+  const res = await fetch(`http://localhost:${port}/user-auth/register`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      name: "Enquiry Test Customer",
+      email,
+      countryCode: "+91",
+      phone: "9876543210",
+      password: "TestUserPass99",
+      confirmPassword: "TestUserPass99",
+      acceptTerms: true,
+    }),
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok || !json.token) {
+    throw new Error(`Customer register failed (${res.status}): ${json.message}`);
+  }
+  return json.token;
 }
 
 const INDIA_DEFAULT = "lugaresujal99@gmail.com";
@@ -516,8 +542,17 @@ async function main() {
   // ------------------------------------------------------------- API tests
   const server = startServer(5099);
   await waitForServer(5099);
+  const testCustomerEmail = `enquiry.tester.${Date.now()}@example.com`;
+  defaultCustomerToken = await registerCustomer(5099, testCustomerEmail);
 
   try {
+    await test("unauthenticated POST /enquiries and POST /subscribe are rejected (401)", async () => {
+      const e = await post(5099, "/enquiries", PUNE_ENQUIRY, "");
+      const s = await post(5099, "/subscribe", { email: "sub@example.com", market: "Pune", country: "India" }, "");
+      assert.strictEqual(e.status, 401);
+      assert.strictEqual(s.status, 401);
+    });
+
     await test("GET /health exposes both country recipients", async () => {
       const res = await fetch("http://localhost:5099/health");
       const json = await res.json();
@@ -981,6 +1016,30 @@ async function main() {
     });
   } finally {
     limited.kill();
+  }
+
+  try {
+    const mongoose = require("mongoose");
+    const connectDB = require("../src/config/db");
+    const Enquiry = require("../src/models/Enquiry");
+    const Subscriber = require("../src/models/Subscriber");
+    const EmailLog = require("../src/models/EmailLog");
+    const User = require("../src/models/User");
+    await connectDB();
+    await Enquiry.deleteMany({ email: /@(example|notifytest)\.com$/i });
+    await Subscriber.deleteMany({ email: /@(example|notifytest)\.com$/i });
+    await EmailLog.deleteMany({
+      $or: [
+        { to: /@(example|notifytest)\.com$/i },
+        { customerEmail: /@(example|notifytest)\.com$/i },
+        { text: /@(example|notifytest)\.com/i },
+        { html: /@(example|notifytest)\.com/i },
+      ],
+    });
+    await User.deleteOne({ email: testCustomerEmail });
+    await mongoose.disconnect();
+  } catch {
+    // best-effort cleanup
   }
 
   console.log(`\n=== Results: ${passed} passed, ${failed} failed ===\n`);

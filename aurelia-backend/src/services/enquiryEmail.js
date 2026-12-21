@@ -14,6 +14,7 @@ const {
   getNotificationFlags,
 } = require("./appSettings");
 const { recordEmailLog } = require("./emailLog");
+const { resolveContentRef, formatPrice } = require("../lib/contentRef");
 
 const TYPE_LABELS = {
   property: "Property Enquiry",
@@ -73,7 +74,36 @@ function formatSubmittedAt(at) {
   return `${readable} (${date.toISOString()})`;
 }
 
-function buildRows(payload) {
+/** Trims a description for the email body (keeps it scannable). */
+function truncate(value, max = 320) {
+  const v = text(value);
+  if (v.length <= max) return v;
+  return `${v.slice(0, max - 1).trimEnd()}…`;
+}
+
+/**
+ * Extra rows contributed by the CMS record the enquiry refers to
+ * (price, type, description, detail-page URL, cover image). Empty when the
+ * record could not be resolved — the email then falls back to the submitted
+ * "Name (Location)" string exactly as before.
+ */
+function contentRefRows(contentRef) {
+  if (!contentRef) return [];
+  const price = formatPrice(contentRef.price, contentRef.currency);
+  return [
+    ...(price ? [["Price", price]] : []),
+    ...(text(contentRef.propertyType)
+      ? [["Property / Project Type", text(contentRef.propertyType)]]
+      : []),
+    ...(text(contentRef.description)
+      ? [["Description", truncate(contentRef.description)]]
+      : []),
+    ...(text(contentRef.url) ? [["Detail Page", text(contentRef.url)]] : []),
+    ...(text(contentRef.image) ? [["Cover Image", text(contentRef.image)]] : []),
+  ];
+}
+
+function buildRows(payload, contentRef) {
   const {
     type = "contact",
     market,
@@ -114,6 +144,13 @@ function buildRows(payload) {
   const propertyLocation = text(
     fields["Property location"] || fields["Property Location"] || propLocFromName,
   );
+
+  // Prefer the CMS record's own title/location when it was resolved —
+  // they are the source of truth for newly added projects/properties.
+  const displayName = (contentRef && text(contentRef.name)) || propName;
+  const displayLocation =
+    (contentRef && text(contentRef.location)) || propertyLocation;
+
   const visitDate = text(
     fields["Preferred visit date"] ||
       fields["Preferred Date"] ||
@@ -148,8 +185,9 @@ function buildRows(payload) {
     ["Email Address", email],
     ["Phone Number", phone],
     ["Selected Country / Tab", selectedTab],
-    ["Property / Project Name", propName],
-    ["Property / Project Location", propertyLocation],
+    ["Property / Project Name", displayName],
+    ["Property / Project Location", displayLocation],
+    ...contentRefRows(contentRef),
     ["Form Type / Enquiry Type", typeLabel],
     ...(visitDateTime ? [["Preferred Visit Date / Time", visitDateTime]] : []),
     ["Message / Additional Details", message],
@@ -328,7 +366,14 @@ function resetTransporter() {
 }
 
 /** Customer-facing "we received your enquiry" confirmation (best effort). */
-function buildConfirmation({ type, country, market, customerName, propertyOrProject }) {
+function buildConfirmation({
+  type,
+  country,
+  market,
+  customerName,
+  propertyOrProject,
+  contentRef,
+}) {
   const typeLabel = TYPE_LABELS[type] || "your enquiry";
   const resolvedCountry = resolveCountry(market, country);
   const subject = `Thank you for contacting Aurelia — we've received your ${typeLabel.toLowerCase()}`;
@@ -337,10 +382,24 @@ function buildConfirmation({ type, country, market, customerName, propertyOrProj
     : `We have received your ${typeLabel.toLowerCase()}.`;
   const salutation = text(customerName) ? `Hello ${text(customerName)},` : "Hello,";
 
+  // Prefer the CMS record's display name when it could be resolved.
+  const displayRef =
+    (contentRef && text(contentRef.name)
+      ? text(contentRef.location)
+        ? `${text(contentRef.name)} (${text(contentRef.location)})`
+        : text(contentRef.name)
+      : "") || text(propertyOrProject);
+  const refPrice = contentRef
+    ? formatPrice(contentRef.price, contentRef.currency)
+    : "";
+  const refUrl = contentRef ? text(contentRef.url) : "";
+
   const rows = [
     ["Enquiry Type", typeLabel],
     ["Selected Country / Tab", resolvedCountry || "—"],
-    ...(text(propertyOrProject) ? [["Property / Project", text(propertyOrProject)]] : []),
+    ...(displayRef ? [["Property / Project", displayRef]] : []),
+    ...(refPrice ? [["Price", refPrice]] : []),
+    ...(refUrl ? [["Detail Page", refUrl]] : []),
   ];
 
   const html = `<!DOCTYPE html>
@@ -415,6 +474,7 @@ async function sendCustomerConfirmation({
   country,
   customerName,
   propertyOrProject,
+  contentRef,
   at,
 }) {
   if (!to) return false;
@@ -426,6 +486,7 @@ async function sendCustomerConfirmation({
     market,
     customerName,
     propertyOrProject,
+    contentRef,
   });
 
   const baseLog = {
@@ -433,6 +494,9 @@ async function sendCustomerConfirmation({
     type: type || "contact",
     typeLabel,
     to,
+    customerEmail: to,
+    propertyOrProject:
+      (contentRef && text(contentRef.name)) || text(propertyOrProject),
     subject,
     html,
     text: plain,
@@ -500,10 +564,29 @@ async function sendCustomerConfirmation({
  * records. Logging is best effort and never changes the outcome.
  */
 async function sendEnquiryEmail(payload) {
-  const { rows, typeLabel } = buildRows(payload);
+  // Resolve the CMS project/property this enquiry refers to (best effort).
+  // Newly added CMS items are picked up automatically — no configuration.
+  const contentRef =
+    payload.contentRef !== undefined
+      ? payload.contentRef
+      : await resolveContentRef({
+          type: payload.type,
+          contentId: payload.contentId,
+          propertyOrProject: payload.propertyOrProject,
+          market: payload.market,
+          origin: payload.origin,
+        });
+
+  const { rows, typeLabel } = buildRows(payload, contentRef);
   const subject = buildSubject(payload);
   const html = buildHtml(subject, rows);
   const plain = buildText(subject, rows);
+
+  const customerEmail = payload.fields
+    ? payload.fields["Email"] || payload.fields.email
+    : "";
+  const displayRef =
+    (contentRef && text(contentRef.name)) || text(payload.propertyOrProject);
 
   // Settings override → env fallback for the country-specific recipient.
   const recipients = await getEffectiveRecipients();
@@ -534,6 +617,8 @@ async function sendEnquiryEmail(payload) {
     type: payload.type || "contact",
     typeLabel,
     from,
+    customerEmail: text(customerEmail).toLowerCase(),
+    propertyOrProject: displayRef,
     subject,
     html,
     text: plain,
@@ -603,9 +688,6 @@ async function sendEnquiryEmail(payload) {
   }
 
   // Customer confirmation email (best effort — never fails the enquiry).
-  const customerEmail = payload.fields
-    ? payload.fields["Email"] || payload.fields.email
-    : "";
   const customerNameRow = rows.find(([label]) => label === "Customer Name");
   const customerName = customerNameRow ? customerNameRow[1] : "";
   if (customerEmail) {
@@ -616,6 +698,7 @@ async function sendEnquiryEmail(payload) {
       country: payload.country,
       customerName,
       propertyOrProject: payload.propertyOrProject,
+      contentRef,
       at: attemptAt,
     });
   }

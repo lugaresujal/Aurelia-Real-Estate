@@ -50,6 +50,7 @@ function startServer(port) {
       SMTP_USER: "",
       SMTP_PASS: "",
       AURELIA_SETTINGS_DISABLE: "1",
+      AURELIA_NOTIFICATIONS_DISABLE: "1", // test submissions never create CMS notifications
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -323,6 +324,16 @@ async function main() {
     });
   } finally {
     child.kill();
+  }
+
+  try {
+    const mongoose = require("mongoose");
+    const connectDB = require("../src/config/db");
+    await connectDB();
+    await mongoose.connection.collection("activities").deleteMany({ target: "tmp-cms-test" });
+    await mongoose.disconnect();
+  } catch {
+    // best-effort cleanup
   }
 
   console.log(`\n=== Results: ${passed} passed, ${failed} failed ===\n`);
