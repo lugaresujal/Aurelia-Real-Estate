@@ -2066,7 +2066,7 @@ export default function Settings() {
                   <SectionCard
                     icon={<RefreshCw size={17} />}
                     title="Local Browser Cache Reset"
-                    subtitle="Resets only local browser CMS demo storage. MongoDB records (Settings, Enquiries, Subscribers, Admin accounts) are never deleted."
+                    subtitle="Clears only local browser session cache and UI preferences. MongoDB records (Settings, Enquiries, Subscribers, Admin accounts, CMS content) are never deleted."
                     readOnly={!isSuperAdmin}
                   >
                     {isSuperAdmin ? (

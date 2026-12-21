@@ -14,6 +14,7 @@ import Faqs from "./pages/Faqs";
 import Projects from "./pages/Projects";
 import Properties from "./pages/Properties";
 import Enquiries from "./pages/Enquiries";
+import Customers from "./pages/Customers";
 import SiteVisits from "./pages/SiteVisits";
 import Clients from "./pages/Clients";
 import Team from "./pages/Team";
@@ -40,6 +41,7 @@ export default function App() {
         <Route path="locations" element={<Locations />} />
         {/* Customer management */}
         <Route path="enquiries" element={<Enquiries />} />
+        <Route path="customers" element={<Customers />} />
         <Route path="clients" element={<Clients />} />
         <Route path="site-visits" element={<SiteVisits />} />
         <Route path="subscribers" element={<Subscribers />} />

@@ -3,6 +3,8 @@ import { Link } from "react-router-dom";
 import { Building2, Home, Inbox, Mail, MapPin, Users, CalendarCheck, ArrowRight, Pencil } from "lucide-react";
 import { getToken } from "../api/auth";
 import { cmsList } from "../api/cms";
+import { fetchCustomers } from "../api/customers";
+import { fetchVisitRequests } from "../api/visitRequests";
 import { type Row } from "../api/store";
 import { MARKETS, useMarket, Market } from "../lib/market";
 import { Badge, Card, PageHeader } from "../components/ui";
@@ -42,8 +44,10 @@ export default function Locations() {
       cmsList("projects").catch(() => []),
       cmsList("enquiries").catch(() => []),
       cmsList("subscribers").catch(() => []),
-      cmsList("siteVisits").catch(() => []),
-      cmsList("clients").catch(() => []),
+      fetchVisitRequests({ limit: 200 }).then((r) => r.rows as unknown as Row[]).catch(() => []),
+      fetchCustomers({ limit: 200 }).then((r) =>
+        (r.rows || []).map((c) => ({ ...c, city: c.marketPreference || "" })) as unknown as Row[]
+      ).catch(() => []),
     ]).then(([o, props, proj, enq, sub, visits, cli]) => {
       if (cancelled) return;
       setOffices(o);
@@ -67,7 +71,7 @@ export default function Locations() {
     { label: "Enquiries", value: countBy(all.enquiries, m), icon: Inbox, to: "/enquiries" },
     { label: "Subscribers", value: countBy(all.subscribers, m), icon: Mail, to: "/subscribers" },
     { label: "Site visits", value: countBy(all.visits, m), icon: CalendarCheck, to: "/site-visits" },
-    { label: "Leads", value: countBy(all.clients, m), icon: Users, to: "/clients" },
+    { label: "Customers", value: countBy(all.clients, m), icon: Users, to: "/customers" },
   ];
 
   return (

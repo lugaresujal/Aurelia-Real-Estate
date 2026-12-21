@@ -1,7 +1,6 @@
 // Admin authentication connected to the Aurelia backend (/auth/*).
 
 const KEY = "aurelia_admin_session";
-export const ADMIN = { email: "admin@aurelia.com", password: "admin123", name: "Aurelia Admin" };
 
 export const API_BASE = (
   (import.meta.env.VITE_API_URL as string | undefined) || "http://localhost:5000"
@@ -16,13 +15,6 @@ export type Session = {
   username?: string;
   role: Role;
   token?: string;
-};
-
-// Demo-grade hash (djb2) kept for AdminUsers local store compatibility.
-export const hashPassword = (pw: string) => {
-  let h = 5381;
-  for (let i = 0; i < pw.length; i += 1) h = ((h << 5) + h + pw.charCodeAt(i)) >>> 0;
-  return `djb2-${h.toString(16).padStart(8, "0")}`;
 };
 
 const saveSession = (s: Session) => {

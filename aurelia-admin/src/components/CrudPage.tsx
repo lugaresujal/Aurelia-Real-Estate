@@ -1,4 +1,5 @@
 import { FormEvent, ReactNode, useCallback, useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import {
   Plus,
   Pencil,
@@ -61,7 +62,8 @@ export type Field = {
     | "url"
     | "email"
     | "tel"
-    | "video";
+    | "video"
+    | "videos";
   options?: string[];
   required?: boolean;
   placeholder?: string;
@@ -71,6 +73,35 @@ export type Field = {
   /** Shown in the detail view only — never rendered in the edit form. */
   displayOnly?: boolean;
 };
+
+/** One entry of a `videos` field: a YouTube link or a directly uploaded/linked file. */
+export type VideoEntry = { kind: "youtube" | "mp4"; url: string };
+
+export function ytVideoId(raw: string): string | null {
+  const v = String(raw || "").trim();
+  const m = v.match(/(?:youtu\.be\/|v=|embed\/|shorts\/)([\w-]{11})/);
+  if (m) return m[1];
+  return /^[\w-]{11}$/.test(v) ? v : null;
+}
+
+/** Coerce any stored shape (strings, objects, legacy `video` urls) into VideoEntry[]. */
+export function normalizeVideos(value: unknown): VideoEntry[] {
+  if (!Array.isArray(value)) return [];
+  const out: VideoEntry[] = [];
+  for (const item of value) {
+    const raw =
+      typeof item === "string" ? item : String((item as any)?.url || (item as any)?.src || (item as any)?.id || "");
+    if (!raw) continue;
+    const kind: VideoEntry["kind"] =
+      (item as any)?.kind === "youtube" || (item as any)?.kind === "mp4"
+        ? ((item as any).kind as VideoEntry["kind"])
+        : ytVideoId(raw)
+        ? "youtube"
+        : "mp4";
+    if (!out.some((v) => v.url === raw)) out.push({ kind, url: raw });
+  }
+  return out;
+}
 
 export const cityField = (both = false): Field => ({
   key: "city",
@@ -381,6 +412,230 @@ function GalleryField({
   );
 }
 
+function VideosField({
+  value,
+  onChange,
+  storeKey,
+  onUploadError,
+}: {
+  value?: unknown;
+  onChange: (v: VideoEntry[]) => void;
+  storeKey: string;
+  onUploadError?: (msg: string) => void;
+}) {
+  const [uploading, setUploading] = useState(false);
+  const [urlInput, setUrlInput] = useState("");
+  const videos = normalizeVideos(value);
+
+  const addUrl = () => {
+    const clean = urlInput.trim();
+    if (clean) {
+      const kind: VideoEntry["kind"] = ytVideoId(clean) ? "youtube" : "mp4";
+      if (!videos.some((v) => v.url === clean)) onChange([...videos, { kind, url: clean }]);
+    }
+    setUrlInput("");
+  };
+
+  const removeAt = (idx: number) => onChange(videos.filter((_, i) => i !== idx));
+
+  return (
+    <div className="space-y-2.5">
+      {videos.length > 0 && (
+        <div className="space-y-2">
+          {videos.map((v, idx) => {
+            const ytId = v.kind === "youtube" ? ytVideoId(v.url) : null;
+            return (
+              <div
+                key={`${v.url}-${idx}`}
+                className="flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50 p-2 dark:border-slate-700 dark:bg-slate-800/70"
+              >
+                <div className="h-16 w-28 shrink-0 overflow-hidden rounded-lg bg-black">
+                  {ytId ? (
+                    <img
+                      src={`https://img.youtube.com/vi/${ytId}/hqdefault.jpg`}
+                      alt=""
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    <video
+                      src={resolveAssetUrl(v.url)}
+                      preload="metadata"
+                      muted
+                      className="h-full w-full object-cover"
+                    />
+                  )}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-xs font-semibold text-slate-700 dark:text-slate-200">
+                    {v.kind === "youtube" ? "YouTube video" : "Video file"}
+                  </p>
+                  <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">{v.url}</p>
+                  {!ytId && (
+                    <video
+                      src={resolveAssetUrl(v.url)}
+                      controls
+                      preload="metadata"
+                      className="mt-1 max-h-24 w-full rounded-lg bg-black"
+                    />
+                  )}
+                </div>
+                <button
+                  type="button"
+                  aria-label="Remove video"
+                  onClick={() => removeAt(idx)}
+                  className="rounded-full p-1 text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-500/10"
+                >
+                  <X size={14} />
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      )}
+      <div className="flex flex-wrap items-center gap-2">
+        <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 shadow-sm hover:border-gold hover:text-gold-dark dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100">
+          {uploading ? <Loader2 size={13} className="animate-spin" /> : <PlayCircle size={13} />}
+          {uploading ? "Uploading…" : "Upload video"}
+          <input
+            type="file"
+            accept="video/*"
+            className="hidden"
+            disabled={uploading}
+            onChange={async (e) => {
+              const files = Array.from(e.target.files || []);
+              e.target.value = "";
+              if (!files.length) return;
+              setUploading(true);
+              try {
+                const uploaded: VideoEntry[] = [];
+                for (const file of files) {
+                  // eslint-disable-next-line no-await-in-loop
+                  const res = await cmsUploadImage(file, {
+                    tag: UPLOAD_TAG_BY_STORE[storeKey] || "Other",
+                    registerMedia: true,
+                  });
+                  uploaded.push({ kind: "mp4", url: res.url });
+                }
+                onChange([...videos, ...uploaded.filter((u) => !videos.some((v) => v.url === u.url))]);
+              } catch (err) {
+                onUploadError?.(err instanceof Error ? err.message : "Video upload failed.");
+              } finally {
+                setUploading(false);
+              }
+            }}
+          />
+        </label>
+        <div className="flex min-w-[220px] flex-1 gap-2">
+          <input
+            className={INPUT}
+            placeholder="or paste a YouTube link / MP4 URL"
+            value={urlInput}
+            onChange={(e) => setUrlInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                addUrl();
+              }
+            }}
+          />
+          <Button type="button" variant="outline" onClick={addUrl}>
+            Add
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function VideoField({
+  value,
+  onChange,
+  storeKey,
+  onUploadError,
+  placeholder,
+}: {
+  value?: string;
+  onChange: (v: string) => void;
+  storeKey: string;
+  onUploadError?: (msg: string) => void;
+  placeholder?: string;
+}) {
+  const [uploading, setUploading] = useState(false);
+  const raw = String(value || "").trim();
+  const previewUrl = resolveAssetUrl(raw);
+
+  return (
+    <div className="space-y-2">
+      {raw && (
+        <div className="flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50 p-2 dark:border-slate-700 dark:bg-slate-800/70">
+          <div className="h-20 w-36 shrink-0 overflow-hidden rounded-lg bg-black">
+            <video
+              key={previewUrl}
+              src={previewUrl}
+              controls
+              muted
+              playsInline
+              preload="metadata"
+              className="h-full w-full object-cover"
+            />
+          </div>
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-xs font-semibold text-slate-700 dark:text-slate-200">
+              Current banner video
+            </p>
+            <p className="mt-0.5 truncate text-[11px] text-slate-500 dark:text-slate-400">{raw}</p>
+            <button
+              type="button"
+              onClick={() => onChange("")}
+              className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-red-600 dark:text-red-400"
+            >
+              <X size={12} /> Remove video
+            </button>
+          </div>
+        </div>
+      )}
+      <div className="flex flex-wrap items-center gap-2">
+        <label className="inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm font-semibold text-slate-700 shadow-sm transition-all hover:-translate-y-0.5 hover:border-gold hover:text-gold-dark dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:text-gold-light">
+          {uploading ? <Loader2 size={14} className="animate-spin" /> : <PlayCircle size={14} />}
+          {uploading ? "Uploading video…" : raw ? "Replace video" : "Upload video"}
+          <input
+            type="file"
+            accept="video/mp4,video/webm,video/ogg,video/*"
+            className="hidden"
+            disabled={uploading}
+            onChange={async (e) => {
+              const file = e.target.files?.[0];
+              e.target.value = "";
+              if (!file) return;
+              setUploading(true);
+              try {
+                const res = await cmsUploadImage(file, {
+                  tag: UPLOAD_TAG_BY_STORE[storeKey] || "Other",
+                  registerMedia: true,
+                });
+                onChange(res.url);
+              } catch (err) {
+                onUploadError?.(err instanceof Error ? err.message : "Video upload failed.");
+              } finally {
+                setUploading(false);
+              }
+            }}
+          />
+        </label>
+      </div>
+      <input
+        type="text"
+        className={INPUT}
+        placeholder={
+          placeholder || "or paste a video URL / filename (e.g. /uploads/... or https://...)"
+        }
+        value={raw}
+        onChange={(e) => onChange(e.target.value)}
+      />
+    </div>
+  );
+}
+
 function TagsField({ value, onChange }: { value?: string[]; onChange: (v: string[]) => void }) {
   const [t, setT] = useState("");
   const tags = value ?? [];
@@ -471,14 +726,18 @@ function Control({
       return (
         <GalleryField value={v} onChange={set} storeKey={storeKey} onUploadError={onUploadError} />
       );
+    case "videos":
+      return (
+        <VideosField value={v} onChange={set} storeKey={storeKey} onUploadError={onUploadError} />
+      );
     case "video":
       return (
-        <input
-          type="url"
-          className={INPUT}
-          placeholder={f.placeholder || "https://…/video.mp4"}
-          value={v ?? ""}
-          onChange={(e) => set(e.target.value)}
+        <VideoField
+          value={v}
+          onChange={set}
+          storeKey={storeKey}
+          onUploadError={onUploadError}
+          placeholder={f.placeholder}
         />
       );
     case "tags":
@@ -551,7 +810,11 @@ export default function CrudPage({
   const [delSel, setDelSel] = useState(false);
   const [page, setPage] = useState(1);
   const [layout, setLayout] = useState<"table" | "cards">("table");
+  const [searchParams, setSearchParams] = useSearchParams();
   const PER = 10;
+
+  // Deep link used by bell notifications: /section?open=<record id>
+  const openParam = searchParams.get("open");
 
   const hasImage = columns.some((c) => c.kind === "image");
   const hasExplicitPublishCol = columns.some((c) => c.key === "status" && c.tones?.Published);
@@ -592,6 +855,17 @@ export default function CrudPage({
   useEffect(() => {
     if (hasAuth) fetchRows();
   }, [hasAuth, fetchRows]);
+
+  // Open the record a notification points at (then clear the query param).
+  useEffect(() => {
+    if (!openParam || !all.length) return;
+    const target = all.find((r) => r.id === openParam);
+    if (target) setViewing(target);
+    const next = new URLSearchParams(searchParams);
+    next.delete("open");
+    setSearchParams(next, { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openParam, all]);
 
   useEffect(() => {
     setPage(1);
@@ -655,7 +929,7 @@ export default function CrudPage({
             ? MARKETS[market].currency
             : f.type === "toggle"
             ? true
-            : f.type === "tags" || f.type === "plan"
+            : f.type === "tags" || f.type === "plan" || f.type === "videos"
             ? []
             : f.type === "select"
             ? f.options?.[0] ?? ""
@@ -762,7 +1036,19 @@ export default function CrudPage({
   };
 
   const openEdit = (r: Row) => {
-    setEditing({ ...r });
+    const next: Row = { ...r };
+    // Forms with a `videos` list also sync the legacy single `video` url so
+    // existing records keep their video when opened for editing.
+    if (fields.some((f) => f.type === "videos")) {
+      const seeded =
+        Array.isArray(next.videos) && next.videos.length
+          ? next.videos
+          : typeof next.video === "string" && next.video
+          ? [next.video]
+          : [];
+      next.videos = normalizeVideos(seeded);
+    }
+    setEditing(next);
     setIsNew(false);
     setErr("");
   };
@@ -786,6 +1072,12 @@ export default function CrudPage({
         payload.active = overrideStatus === "Published";
       } else if (isPublishable && payload.status) {
         payload.active = payload.status === "Published";
+      }
+      // Keep the legacy single `video` field in sync with the videos list so
+      // removed videos don't reappear on the website.
+      if (fields.some((f) => f.type === "videos")) {
+        payload.videos = normalizeVideos(payload.videos);
+        payload.video = payload.videos.find((v: VideoEntry) => v.kind === "mp4")?.url || "";
       }
 
       if (isNew) {
@@ -885,7 +1177,12 @@ export default function CrudPage({
   };
 
   const exportCsv = () => {
-    const keys = fields.filter((f) => f.type !== "image" && f.type !== "gallery" && f.type !== "plan").map((f) => f.key);
+    const keys = fields
+      .filter(
+        (f) =>
+          f.type !== "image" && f.type !== "gallery" && f.type !== "plan" && f.type !== "videos"
+      )
+      .map((f) => f.key);
     const esc = (x: any) =>
       `"${String(Array.isArray(x) ? x.join("; ") : x ?? "").replace(/"/g, '""')}"`;
     const csv = [keys.join(","), ...shown.map((r) => keys.map((k) => esc(r[k])).join(","))].join(
@@ -1504,7 +1801,14 @@ export default function CrudPage({
               </div>
             )}
             {fields.map((f) => {
-              const v = viewing[f.key];
+              const v =
+                f.type === "videos"
+                  ? normalizeVideos(
+                      Array.isArray(viewing.videos) && viewing.videos.length
+                        ? viewing.videos
+                        : viewing.video
+                    )
+                  : viewing[f.key];
               const isDate = f.key === "createdAt" || f.type === "date";
               return (
                 <div
@@ -1549,6 +1853,38 @@ export default function CrudPage({
                         />
                       ) : (
                         <span className={MUTED}>No video</span>
+                      )
+                    ) : f.type === "videos" ? (
+                      normalizeVideos(v).length ? (
+                        <div className="space-y-2">
+                          {normalizeVideos(v).map((vid, idx) => {
+                            const ytId = vid.kind === "youtube" ? ytVideoId(vid.url) : null;
+                            return ytId ? (
+                              <a
+                                key={`${vid.url}-${idx}`}
+                                href={vid.url}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="block overflow-hidden rounded-lg"
+                              >
+                                <img
+                                  src={`https://img.youtube.com/vi/${ytId}/hqdefault.jpg`}
+                                  alt=""
+                                  className="max-h-40 w-full object-cover"
+                                />
+                              </a>
+                            ) : (
+                              <video
+                                key={`${vid.url}-${idx}`}
+                                src={resolveAssetUrl(vid.url)}
+                                controls
+                                className="max-h-56 w-full rounded-lg bg-black"
+                              />
+                            );
+                          })}
+                        </div>
+                      ) : (
+                        <span className={MUTED}>No videos</span>
                       )
                     ) : f.type === "toggle" ? (
                       <Badge tone={v ? "green" : "gray"}>{v ? "Yes" : "No"}</Badge>
@@ -1607,6 +1943,28 @@ export default function CrudPage({
                 </div>
               );
             })}
+            {viewing.fields &&
+              typeof viewing.fields === "object" &&
+              !Array.isArray(viewing.fields) &&
+              Object.keys(viewing.fields).length > 0 && (
+                <div className="rounded-xl border border-slate-200 bg-white p-3 shadow-sm transition-colors hover:border-gold/40 dark:border-slate-800 dark:bg-slate-900">
+                  <dt className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    Submitted form data
+                  </dt>
+                  <dd className="mt-2 space-y-1.5">
+                    {Object.entries(viewing.fields as Record<string, unknown>).map(([k, v]) => (
+                      <div key={k} className="flex items-start justify-between gap-3 text-sm">
+                        <span className="shrink-0 font-semibold text-slate-600 dark:text-slate-300">
+                          {k}
+                        </span>
+                        <span className="break-words text-right text-slate-800 dark:text-slate-100">
+                          {String(v)}
+                        </span>
+                      </div>
+                    ))}
+                  </dd>
+                </div>
+              )}
           </dl>
         )}
       </Drawer>

@@ -14,18 +14,33 @@ import {
   Check,
   Sparkles,
   ArrowRight,
+  ArrowLeft,
   Shield,
   LogOut,
   X,
   Inbox,
   CalendarCheck,
+  Trash2,
+  ExternalLink,
 } from "lucide-react";
 import { useMarket, Market } from "../lib/market";
 import { useTheme } from "../lib/theme";
 import { getToken, session, logout } from "../api/auth";
 import { cmsList } from "../api/cms";
+import { fetchCustomers } from "../api/customers";
 import { inMarket, list } from "../api/store";
-import { isToday, timeAgo } from "../lib/utils";
+import { fmtDateTime, timeAgo } from "../lib/utils";
+import { Confirm } from "./ui";
+import {
+  listNotifications,
+  markNotificationRead,
+  markAllNotificationsRead,
+  deleteNotification,
+  deleteAllNotifications,
+  openNotificationStream,
+  NotificationRow,
+  UnreadCounts,
+} from "../api/notifications";
 
 // High-fidelity SVG Country Flags matching Aurelia website header
 const IndiaFlag = () => (
@@ -81,14 +96,6 @@ interface SearchResult {
   to: string;
 }
 
-interface NotifItem {
-  id: string;
-  title: string;
-  desc: string;
-  time: string;
-  to: string;
-}
-
 export default function Topbar({ onMenu }: { onMenu: () => void }) {
   const { market, setMarket } = useMarket();
   const { theme, toggleTheme } = useTheme();
@@ -105,8 +112,40 @@ export default function Topbar({ onMenu }: { onMenu: () => void }) {
   const [locationOpen, setLocationOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
-  const [readIds, setReadIds] = useState<string[]>([]);
-  const [, setDataTick] = useState(0);
+  const [dataTick, setDataTick] = useState(0);
+
+  // ---- Bell notifications (persisted in MongoDB via /notifications) ------
+  const [notifItems, setNotifItems] = useState<NotificationRow[]>([]);
+  const [notifUnread, setNotifUnread] = useState<UnreadCounts>({
+    total: 0,
+    pune: 0,
+    dubai: 0,
+    both: 0,
+  });
+  const [notifAll, setNotifAll] = useState(false); // full history mode
+  const [notifDetail, setNotifDetail] = useState<NotificationRow | null>(null);
+  const [notifLoading, setNotifLoading] = useState(false);
+  const [notifError, setNotifError] = useState("");
+  const [notifSuccess, setNotifSuccess] = useState("");
+  const [notifTick, setNotifTick] = useState(0); // forces a list refresh
+  const [notifConfirmDelete, setNotifConfirmDelete] = useState<string | null>(null);
+  const [notifConfirmDeleteAll, setNotifConfirmDeleteAll] = useState(false);
+  const [notifDeletingAll, setNotifDeletingAll] = useState(false);
+
+  const marketRef = useRef<Market>(market);
+  const notifAllRef = useRef(false);
+  const notifConfirmDeleteAllRef = useRef(false);
+  useEffect(() => {
+    marketRef.current = market;
+  }, [market]);
+  useEffect(() => {
+    notifAllRef.current = notifAll;
+  }, [notifAll]);
+  useEffect(() => {
+    notifConfirmDeleteAllRef.current = notifConfirmDeleteAll;
+  }, [notifConfirmDeleteAll]);
+
+  const [customerSearchRows, setCustomerSearchRows] = useState<Array<{ id: string; name: string; email: string; phone: string; marketPreference?: string }>>([]);
 
   useEffect(() => {
     const bump = () => setDataTick((t) => t + 1);
@@ -118,7 +157,10 @@ export default function Topbar({ onMenu }: { onMenu: () => void }) {
         cmsList("projects").catch(() => []),
         cmsList("clients").catch(() => []),
         cmsList("team").catch(() => []),
-        cmsList("siteVisits").catch(() => []),
+        cmsList("blog").catch(() => []),
+        fetchCustomers({ limit: 50 })
+          .then((r) => setCustomerSearchRows(r.rows || []))
+          .catch(() => {}),
       ]).then(bump);
     }
     return () => window.removeEventListener("aurelia-data", bump);
@@ -155,42 +197,230 @@ export default function Topbar({ onMenu }: { onMenu: () => void }) {
       if (match(r.name, r.role, r.email))
         out.push({ id: `t${r.id}`, group: "Team", title: String(r.name), subtitle: r.role || "Team member", to: "/team" });
     });
-    return out.slice(0, 10);
-  }, [searchQuery, market]);
+    inMarket(list("blog"), market).forEach((r) => {
+      if (match(r.title, r.category, r.author))
+        out.push({ id: `b${r.id}`, group: "Blog & News", title: String(r.title), subtitle: r.category || "Post", to: "/blog" });
+    });
+    customerSearchRows.forEach((c) => {
+      if (match(c.name, c.email, c.phone))
+        out.push({ id: `u${c.id}`, group: "Customers", title: c.name || c.email, subtitle: c.email, to: "/customers" });
+    });
+    return out.slice(0, 12);
+  }, [searchQuery, market, dataTick, customerSearchRows]);
 
-  // ---- Real notifications (new enquiries + today's visits) --------------
-  const notifications = useMemo<NotifItem[]>(() => {
-    const items: NotifItem[] = [];
-    inMarket(list("enquiries"), market)
-      .filter((e) => e.status === "New")
-      .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))
-      .slice(0, 4)
-      .forEach((e) =>
-        items.push({
-          id: `n-enq-${e.id}`,
-          title: "New enquiry",
-          desc: `${e.name} · ${e.type || "Enquiry"}${e.property ? ` · ${e.property}` : ""}`,
-          time: timeAgo(e.createdAt),
-          to: "/enquiries",
-        })
-      );
-    inMarket(list("siteVisits"), market)
-      .filter((v) => v.status === "Scheduled" && isToday(v.date))
-      .slice(0, 3)
-      .forEach((v) =>
-        items.push({
-          id: `n-visit-${v.id}`,
-          title: "Site visit today",
-          desc: `${v.client} · ${v.property} at ${v.time}`,
-          time: `${v.date === new Date().toISOString().slice(0, 10) ? "Today" : v.date} · ${v.time}`,
-          to: "/site-visits",
-        })
-      );
-    return items.slice(0, 6);
-  }, [market]);
+  // ---- Real notifications from MongoDB (latest first) --------------------
+  useEffect(() => {
+    if (!getToken()) return;
+    let cancelled = false;
+    const load = async () => {
+      setNotifLoading(true);
+      try {
+        const data = await listNotifications({
+          market,
+          limit: notifAll ? 100 : 20,
+          page: 1,
+        });
+        if (cancelled) return;
+        setNotifItems(Array.isArray(data.notifications) ? data.notifications : []);
+        if (data.unread) setNotifUnread(data.unread);
+        setNotifError("");
+      } catch (e) {
+        if (!cancelled) {
+          setNotifError(e instanceof Error ? e.message : "Could not load notifications.");
+        }
+      } finally {
+        if (!cancelled) setNotifLoading(false);
+      }
+    };
+    load();
+    return () => {
+      cancelled = true;
+    };
+  }, [market, notifAll, dataTick, notifTick]);
 
-  const unreadCount = notifications.filter((n) => !readIds.includes(n.id)).length;
-  const markAllRead = () => setReadIds(notifications.map((n) => n.id));
+  // Real-time: SSE stream, with a polling fallback while it is unavailable.
+  useEffect(() => {
+    if (!getToken()) return;
+    let disposed = false;
+    let pollTimer: number | null = null;
+
+    const stopPolling = () => {
+      if (pollTimer !== null) {
+        window.clearInterval(pollTimer);
+        pollTimer = null;
+      }
+    };
+    const startPolling = () => {
+      if (pollTimer !== null || disposed || !getToken()) return;
+      pollTimer = window.setInterval(() => setNotifTick((t) => t + 1), 20000);
+    };
+
+    const disposeStream = openNotificationStream({
+      onOpen: () => {
+        if (!disposed) stopPolling();
+      },
+      onError: () => {
+        if (!disposed) startPolling();
+      },
+      onNotification: (n, unread) => {
+        if (disposed) return;
+        if (unread) setNotifUnread(unread);
+        if (!n || !n.id) return;
+        setNotifItems((prev) => {
+          if (prev.some((x) => x.id === n.id)) return prev;
+          const m = n.market || "Pune";
+          if (m !== "Both" && m !== marketRef.current) return prev;
+          const next = [n, ...prev];
+          return next.slice(0, notifAllRef.current ? 100 : 20);
+        });
+      },
+      onRefresh: (payload) => {
+        if (disposed) return;
+        if (payload?.unread) setNotifUnread(payload.unread);
+        setNotifTick((t) => t + 1);
+      },
+    });
+
+    const onFocus = () => {
+      if (!disposed) setNotifTick((t) => t + 1);
+    };
+    window.addEventListener("focus", onFocus);
+
+    return () => {
+      disposed = true;
+      stopPolling();
+      window.removeEventListener("focus", onFocus);
+      disposeStream();
+    };
+  }, []);
+
+  const countryLabel = (n: NotificationRow) =>
+    n.market === "Dubai" || n.country === "Dubai" ? "Dubai / UAE" : "India / Pune";
+
+  const summaryOf = (n: NotificationRow) =>
+    [n.customerName || n.email || "", n.enquiryType || "", n.propertyOrProject || ""]
+      .filter(Boolean)
+      .join(" · ");
+
+  const fullTime = (n: NotificationRow) => fmtDateTime(n.submittedAt || n.createdAt);
+
+  const detailRows = (n: NotificationRow): [string, string][] => {
+    const rows: [string, string][] = [];
+    const add = (label: string, value?: string) => {
+      if (value && String(value).trim()) rows.push([label, String(value)]);
+    };
+    add("Customer name", n.customerName);
+    add("Mobile", n.phone);
+    add("Email", n.email);
+    add("Enquiry type", n.enquiryType);
+    add("Property / project", n.propertyOrProject);
+    add("Country", countryLabel(n));
+    add("Market", n.market === "Both" ? "India & Dubai" : n.market);
+    add("Message", n.message);
+    add("Submitted on", fullTime(n));
+    add("Source form", n.source);
+    add("Source page", n.page);
+    add("Record id", n.refId);
+    return rows;
+  };
+
+  const unreadCount =
+    (market === "Dubai" ? notifUnread.dubai : notifUnread.pune) + (notifUnread.both || 0);
+
+  const decUnread = (u: UnreadCounts, m?: string): UnreadCounts => {
+    const next = { ...u, total: Math.max(0, (u.total || 0) - 1) };
+    if (m === "Both") next.both = Math.max(0, (next.both || 0) - 1);
+    else if (m === "Dubai") next.dubai = Math.max(0, next.dubai - 1);
+    else next.pune = Math.max(0, next.pune - 1);
+    return next;
+  };
+
+  const markRead = async (n: NotificationRow) => {
+    if (n.read) return;
+    setNotifItems((prev) =>
+      prev.map((x) =>
+        x.id === n.id ? { ...x, read: true, readAt: new Date().toISOString() } : x
+      )
+    );
+    setNotifDetail((d) =>
+      d && d.id === n.id ? { ...d, read: true, readAt: new Date().toISOString() } : d
+    );
+    setNotifUnread((u) => decUnread(u, n.market));
+    try {
+      const res = await markNotificationRead(n.id, true);
+      if (res?.unread) setNotifUnread(res.unread);
+    } catch {
+      /* keep optimistic state — the next refresh syncs with the server */
+    }
+  };
+
+  // Notification click → opens the record in its existing CMS section.
+  const openNotification = async (n: NotificationRow) => {
+    setNotifOpen(false);
+    setNotifDetail(null);
+    setNotifConfirmDelete(null);
+    await markRead(n);
+    navigate(n.targetPath || "/enquiries");
+  };
+
+  const markAllRead = async () => {
+    const prevItems = notifItems;
+    const prevUnread = notifUnread;
+    setNotifItems((prev) =>
+      prev.map((x) => ({ ...x, read: true, readAt: new Date().toISOString() }))
+    );
+    setNotifUnread((u) => ({
+      ...u,
+      pune: market === "Pune" ? 0 : u.pune,
+      dubai: market === "Dubai" ? 0 : u.dubai,
+      both: 0,
+    }));
+    try {
+      const res = await markAllNotificationsRead(market);
+      if (res?.unread) setNotifUnread(res.unread);
+      setNotifError("");
+    } catch (e) {
+      setNotifItems(prevItems);
+      setNotifUnread(prevUnread);
+      setNotifError(e instanceof Error ? e.message : "Could not mark notifications as read.");
+    }
+  };
+
+  const removeNotification = async (n: NotificationRow) => {
+    const snapshot = notifItems;
+    setNotifConfirmDelete(null);
+    setNotifItems((prev) => prev.filter((x) => x.id !== n.id));
+    if (!n.read) setNotifUnread((u) => decUnread(u, n.market));
+    if (notifDetail?.id === n.id) setNotifDetail(null);
+    try {
+      const res = await deleteNotification(n.id);
+      if (res?.unread) setNotifUnread(res.unread);
+      setNotifError("");
+    } catch {
+      setNotifItems(snapshot);
+      setNotifError("Could not delete the notification.");
+    }
+  };
+
+  const removeAllNotifications = async () => {
+    if (notifDeletingAll) return;
+    setNotifDeletingAll(true);
+    setNotifError("");
+    setNotifSuccess("");
+    try {
+      const res = await deleteAllNotifications();
+      setNotifItems([]);
+      setNotifDetail(null);
+      setNotifConfirmDelete(null);
+      setNotifUnread(res.unread || { total: 0, pune: 0, dubai: 0, both: 0 });
+      setNotifSuccess(res.message || "All notifications deleted permanently.");
+    } catch (e) {
+      setNotifError(e instanceof Error ? e.message : "Could not delete all notifications.");
+    } finally {
+      setNotifDeletingAll(false);
+      setNotifConfirmDeleteAll(false);
+    }
+  };
 
   // Keyboard shortcut Ctrl+K / Cmd+K listener
   useEffect(() => {
@@ -203,7 +433,11 @@ export default function Topbar({ onMenu }: { onMenu: () => void }) {
       if (e.key === "Escape") {
         setSearchOpen(false);
         setLocationOpen(false);
-        setNotifOpen(false);
+        if (notifConfirmDeleteAllRef.current) {
+          setNotifConfirmDeleteAll(false);
+        } else {
+          setNotifOpen(false);
+        }
         setProfileOpen(false);
       }
     };
@@ -216,7 +450,9 @@ export default function Topbar({ onMenu }: { onMenu: () => void }) {
     const handleClickOutside = (e: MouseEvent) => {
       const target = e.target as Node;
       if (locationRef.current && !locationRef.current.contains(target)) setLocationOpen(false);
-      if (notifRef.current && !notifRef.current.contains(target)) setNotifOpen(false);
+      if (!notifConfirmDeleteAllRef.current && notifRef.current && !notifRef.current.contains(target)) {
+        setNotifOpen(false);
+      }
       if (profileRef.current && !profileRef.current.contains(target)) setProfileOpen(false);
       if (searchBoxRef.current && !searchBoxRef.current.contains(target)) setSearchOpen(false);
     };
@@ -410,7 +646,12 @@ export default function Topbar({ onMenu }: { onMenu: () => void }) {
           {/* Notifications Button & Dropdown */}
           <div ref={notifRef} className="relative">
             <button
-              onClick={() => setNotifOpen(!notifOpen)}
+              onClick={() => {
+                setNotifOpen(!notifOpen);
+                setNotifConfirmDelete(null);
+                setNotifError("");
+                setNotifSuccess("");
+              }}
               aria-label="View notifications"
               className="relative flex h-11 w-11 items-center justify-center rounded-2xl border border-slate-200/90 bg-white text-slate-600 shadow-sm transition-all hover:border-gold hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300 dark:hover:border-gold"
             >
@@ -426,54 +667,304 @@ export default function Topbar({ onMenu }: { onMenu: () => void }) {
               <div className="absolute right-0 top-full mt-2 w-80 sm:w-96 rounded-2xl border border-slate-200 bg-white p-4 shadow-xl ring-1 ring-black/5 dark:border-slate-800 dark:bg-slate-900 z-50 animate-in fade-in zoom-in-95 duration-150">
                 <div className="flex items-center justify-between border-b border-slate-100 pb-3 dark:border-slate-800">
                   <div className="flex items-center gap-2">
-                    <h3 className="font-bold text-slate-800 dark:text-slate-100">Notifications</h3>
-                    <span className="rounded-full bg-gold/10 px-2 py-0.5 text-xs font-bold text-gold-dark dark:bg-gold/20 dark:text-gold-light">
-                      {unreadCount} new
-                    </span>
+                    {notifDetail && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setNotifDetail(null);
+                          setNotifConfirmDelete(null);
+                        }}
+                        aria-label="Back to notifications"
+                        className="rounded-lg p-1 text-slate-500 transition-colors hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+                      >
+                        <ArrowLeft size={15} />
+                      </button>
+                    )}
+                    <h3 className="font-bold text-slate-800 dark:text-slate-100">
+                      {notifDetail ? "View notification" : "Notifications"}
+                    </h3>
+                    {!notifDetail && (
+                      <span className="rounded-full bg-gold/10 px-2 py-0.5 text-xs font-bold text-gold-dark dark:bg-gold/20 dark:text-gold-light">
+                        {unreadCount} new
+                      </span>
+                    )}
                   </div>
-                  {unreadCount > 0 && (
-                    <button
-                      onClick={markAllRead}
-                      className="text-xs font-semibold text-gold-dark hover:underline dark:text-gold-light"
-                    >
-                      Mark all as read
-                    </button>
-                  )}
-                </div>
-
-                <div className="max-h-80 divide-y divide-slate-100 overflow-y-auto scroll-thin dark:divide-slate-800/60">
-                  {notifications.length === 0 && (
-                    <p className="py-6 text-center text-sm text-slate-400">You're all caught up.</p>
-                  )}
-                  {notifications.map((n) => (
-                    <div
-                      key={n.id}
-                      onClick={() => { setNotifOpen(false); navigate(n.to); }}
-                      className={`cursor-pointer py-3 transition-colors ${
-                        !readIds.includes(n.id) ? "bg-gold/5 px-2 rounded-xl" : ""
-                      }`}
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="flex items-center gap-1.5 text-sm font-semibold text-slate-800 dark:text-slate-100">
-                          {!readIds.includes(n.id) && <span className="h-1.5 w-1.5 rounded-full bg-gold" />}
-                          <span>{n.title}</span>
-                        </div>
-                        <span className="whitespace-nowrap text-[11px] text-slate-400">{n.time}</span>
-                      </div>
-                      <p className="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">{n.desc}</p>
+                  {!notifDetail && (
+                    <div className="flex items-center gap-2">
+                      {unreadCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={markAllRead}
+                          className="text-xs font-semibold text-gold-dark hover:underline dark:text-gold-light"
+                        >
+                          Mark all as read
+                        </button>
+                      )}
+                      {(notifItems.length > 0 || (notifUnread.total || 0) > 0) && (
+                        <button
+                          type="button"
+                          disabled={notifDeletingAll}
+                          onClick={() => {
+                            setNotifError("");
+                            setNotifSuccess("");
+                            setNotifConfirmDelete(null);
+                            setNotifConfirmDeleteAll(true);
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2 py-1 text-xs font-semibold text-red-600 transition-colors hover:bg-red-100 disabled:opacity-50 dark:border-red-500/30 dark:bg-red-500/15 dark:text-red-300 dark:hover:bg-red-500/25"
+                        >
+                          <Trash2 size={12} /> Delete All
+                        </button>
+                      )}
                     </div>
-                  ))}
+                  )}
                 </div>
 
-                <div className="mt-3 border-t border-slate-100 pt-2.5 text-center dark:border-slate-800">
-                  <Link
-                    to="/enquiries"
-                    onClick={() => setNotifOpen(false)}
-                    className="text-xs font-bold text-gold-dark hover:underline dark:text-gold-light"
-                  >
-                    View all enquiries
-                  </Link>
-                </div>
+                {!notifDetail && notifSuccess && (
+                  <div className="mt-2.5 flex items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300">
+                    <span>{notifSuccess}</span>
+                    <button
+                      type="button"
+                      onClick={() => setNotifSuccess("")}
+                      aria-label="Dismiss success message"
+                    >
+                      <X size={13} />
+                    </button>
+                  </div>
+                )}
+
+                {!notifDetail && notifError && notifItems.length > 0 && (
+                  <div className="mt-2.5 flex items-center justify-between gap-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300">
+                    <span>{notifError}</span>
+                    <button
+                      type="button"
+                      onClick={() => setNotifError("")}
+                      aria-label="Dismiss error message"
+                    >
+                      <X size={13} />
+                    </button>
+                  </div>
+                )}
+
+                {notifDetail ? (
+                  <>
+                    <div className="max-h-80 overflow-y-auto scroll-thin py-3">
+                      <p className="text-sm font-bold text-slate-800 dark:text-slate-100">
+                        {notifDetail.title}
+                      </p>
+                      <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                        <span className="rounded-full bg-gold/10 px-2 py-0.5 text-[11px] font-bold text-gold-dark dark:bg-gold/20 dark:text-gold-light">
+                          {countryLabel(notifDetail)}
+                        </span>
+                        <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                          {notifDetail.enquiryType || notifDetail.category || "Notification"}
+                        </span>
+                        <span className="text-[11px] text-slate-400">
+                          {notifDetail.read ? "Read" : "Unread"} · {fullTime(notifDetail)}
+                        </span>
+                      </div>
+
+                      <dl className="mt-3 space-y-2">
+                        {detailRows(notifDetail).map(([label, value]) => (
+                          <div
+                            key={label}
+                            className="rounded-xl border border-slate-100 bg-slate-50/70 p-2.5 dark:border-slate-800 dark:bg-slate-900/70"
+                          >
+                            <dt className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                              {label}
+                            </dt>
+                            <dd className="mt-0.5 break-words text-xs leading-relaxed text-slate-700 dark:text-slate-200">
+                              {value}
+                            </dd>
+                          </div>
+                        ))}
+                      </dl>
+
+                      {Object.keys(notifDetail.fields || {}).length > 0 && (
+                        <div className="mt-3">
+                          <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                            All submitted form data
+                          </p>
+                          <dl className="mt-1.5 space-y-1.5">
+                            {Object.entries(notifDetail.fields || {}).map(([k, v]) => (
+                              <div key={k} className="flex items-start justify-between gap-3 text-xs">
+                                <dt className="shrink-0 font-semibold text-slate-500 dark:text-slate-400">
+                                  {k}
+                                </dt>
+                                <dd className="break-words text-right text-slate-700 dark:text-slate-200">
+                                  {String(v)}
+                                </dd>
+                              </div>
+                            ))}
+                          </dl>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2.5 dark:border-slate-800">
+                      <button
+                        type="button"
+                        onClick={() => openNotification(notifDetail)}
+                        className="flex items-center gap-1.5 rounded-xl bg-gold px-3 py-1.5 text-xs font-bold text-white transition-colors hover:bg-gold-dark"
+                      >
+                        <ExternalLink size={13} /> Open record
+                      </button>
+                      {notifConfirmDelete === notifDetail.id ? (
+                        <div className="flex items-center gap-2 text-xs font-bold text-red-500">
+                          <span>Delete permanently?</span>
+                          <button
+                            type="button"
+                            onClick={() => removeNotification(notifDetail)}
+                            className="rounded-xl bg-red-500 px-2.5 py-1.5 font-bold text-white transition-colors hover:bg-red-600"
+                          >
+                            Yes, delete
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setNotifConfirmDelete(null)}
+                            className="rounded-xl px-2 py-1.5 font-semibold text-slate-500 transition-colors hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setNotifConfirmDelete(notifDetail.id)}
+                          className="flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-semibold text-red-500 transition-colors hover:bg-red-50 dark:hover:bg-red-950/30"
+                        >
+                          <Trash2 size={13} /> Delete
+                        </button>
+                      )}
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className="max-h-80 divide-y divide-slate-100 overflow-y-auto scroll-thin dark:divide-slate-800/60">
+                      {notifLoading && notifItems.length === 0 && (
+                        <p className="py-6 text-center text-sm text-slate-400">
+                          Loading notifications…
+                        </p>
+                      )}
+                      {!notifLoading && notifError && notifItems.length === 0 && (
+                        <p className="py-6 text-center text-xs text-red-500">{notifError}</p>
+                      )}
+                      {!notifLoading && !notifError && notifItems.length === 0 && (
+                        <p className="py-6 text-center text-sm text-slate-400">
+                          You're all caught up.
+                        </p>
+                      )}
+                      {notifItems.map((n) => (
+                        <div
+                          key={n.id}
+                          onClick={() => openNotification(n)}
+                          className={`cursor-pointer py-3 transition-colors ${
+                            !n.read ? "bg-gold/5 px-2 rounded-xl" : ""
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="flex items-center gap-1.5 text-sm font-semibold text-slate-800 dark:text-slate-100">
+                              {!n.read && <span className="h-1.5 w-1.5 rounded-full bg-gold" />}
+                              <span>{n.title}</span>
+                            </div>
+                            <div className="flex shrink-0 items-center gap-1">
+                              {notifConfirmDelete === n.id ? (
+                                <div
+                                  className="flex items-center gap-1"
+                                  onClick={(e) => e.stopPropagation()}
+                                >
+                                  <span className="text-[11px] font-bold text-red-500">
+                                    Delete?
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => removeNotification(n)}
+                                    className="rounded-md bg-red-500 px-1.5 py-0.5 text-[11px] font-bold text-white transition-colors hover:bg-red-600"
+                                  >
+                                    Yes
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setNotifConfirmDelete(null)}
+                                    className="rounded-md px-1.5 py-0.5 text-[11px] font-bold text-slate-500 transition-colors hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800"
+                                  >
+                                    No
+                                  </button>
+                                </div>
+                              ) : (
+                                <>
+                                  <span
+                                    className="whitespace-nowrap text-[11px] text-slate-400"
+                                    title={fullTime(n)}
+                                  >
+                                    {timeAgo(n.submittedAt || n.createdAt)}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    title="View full notification details"
+                                    aria-label="View notification"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setNotifConfirmDelete(null);
+                                      setNotifDetail(n);
+                                      markRead(n);
+                                    }}
+                                    className="rounded-md px-1.5 py-0.5 text-[11px] font-bold text-gold-dark transition-colors hover:bg-gold/10 dark:text-gold-light"
+                                  >
+                                    View
+                                  </button>
+                                  <button
+                                    type="button"
+                                    title="Delete notification"
+                                    aria-label="Delete notification"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setNotifConfirmDelete(n.id);
+                                    }}
+                                    className="rounded-md p-0.5 text-slate-400 transition-colors hover:bg-red-50 hover:text-red-500 dark:hover:bg-red-950/30"
+                                  >
+                                    <Trash2 size={13} />
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          </div>
+                          <p className="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+                            {summaryOf(n) || n.title}
+                          </p>
+                          {n.message && (
+                            <p className="mt-0.5 line-clamp-2 text-xs leading-relaxed text-slate-400 dark:text-slate-500">
+                              {n.message}
+                            </p>
+                          )}
+                          <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-slate-400">
+                            <span className="rounded-full bg-slate-100 px-1.5 py-0.5 font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                              {countryLabel(n)}
+                            </span>
+                            {n.phone && <span>{n.phone}</span>}
+                            {n.email && <span className="truncate">{n.email}</span>}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+
+                    <div className="mt-3 flex items-center justify-between gap-2 border-t border-slate-100 pt-2.5 dark:border-slate-800">
+                      <button
+                        type="button"
+                        onClick={() => setNotifAll((v) => !v)}
+                        className="text-xs font-bold text-gold-dark hover:underline dark:text-gold-light"
+                      >
+                        {notifAll ? "Show recent only" : "View all notifications"}
+                      </button>
+                      <Link
+                        to="/enquiries"
+                        onClick={() => setNotifOpen(false)}
+                        className="text-xs font-bold text-gold-dark hover:underline dark:text-gold-light"
+                      >
+                        View all enquiries
+                      </Link>
+                    </div>
+                  </>
+                )}
               </div>
             )}
           </div>
@@ -540,6 +1031,17 @@ export default function Topbar({ onMenu }: { onMenu: () => void }) {
           </div>
         </div>
       </div>
+
+      <Confirm
+        open={notifConfirmDeleteAll}
+        title="Delete All Notifications?"
+        text="Are you sure you want to delete all notifications?"
+        confirmLabel={notifDeletingAll ? "Deleting…" : "Delete All"}
+        onConfirm={removeAllNotifications}
+        onCancel={() => {
+          if (!notifDeletingAll) setNotifConfirmDeleteAll(false);
+        }}
+      />
     </header>
   );
 }

@@ -27,13 +27,20 @@ import {
   Sparkles,
   MapPin,
   TrendingUp,
+  Newspaper,
+  UserCheck,
 } from "lucide-react";
 import { useMarket, Market } from "../lib/market";
 import { getToken, session } from "../api/auth";
 import { cmsCreate, cmsList, cmsListActivities, cmsUpdate } from "../api/cms";
+import { fetchCustomers } from "../api/customers";
+import { fetchVisitRequests, VisitRequest } from "../api/visitRequests";
 import { inMarket, list, listActivities, Row } from "../api/store";
 import { fmtDate, fmtDateTime, isToday, timeAgo } from "../lib/utils";
 import { Badge, Card, Empty } from "../components/ui";
+import dubaiheroimage from "../assets/dubai-hero.png";
+import puneheroimage from "../assets/pune-hero.png";
+
 
 const STATUS = ["New", "Contacted", "Qualified", "Closed"] as const;
 const STATUS_TONES: Record<string, string> = { New: "blue", Contacted: "gold", Qualified: "teal", Closed: "gray" };
@@ -55,6 +62,8 @@ const countBy = (rows: Row[], m: Market) => rows.filter((r) => (r.city ?? r.mark
 export default function Dashboard() {
   const { market } = useMarket();
   const [, setTick] = useState(0);
+  const [visitRows, setVisitRows] = useState<VisitRequest[]>([]);
+  const [totalCustomers, setTotalCustomers] = useState(0);
   const refresh = () => setTick((t) => t + 1);
 
   // Fetch live MongoDB collections & activities on mount, and react to CMS updates
@@ -66,10 +75,16 @@ export default function Dashboard() {
         cmsList("projects").catch(() => []),
         cmsList("enquiries").catch(() => []),
         cmsList("subscribers").catch(() => []),
-        cmsList("siteVisits").catch(() => []),
+        cmsList("blog").catch(() => []),
         cmsList("clients").catch(() => []),
         cmsList("tasks").catch(() => []),
         cmsListActivities().catch(() => []),
+        fetchVisitRequests({ limit: 100 })
+          .then((res) => setVisitRows(res.rows || []))
+          .catch(() => { }),
+        fetchCustomers({ limit: 1 })
+          .then((res) => setTotalCustomers(res.stats?.total ?? res.total ?? 0))
+          .catch(() => { }),
       ]).then(() => refresh());
     }
     return () => window.removeEventListener("aurelia-data", refresh);
@@ -80,7 +95,7 @@ export default function Dashboard() {
   const allProjects = list("projects");
   const allEnq = list("enquiries");
   const allSubs = list("subscribers");
-  const allVisits = list("siteVisits");
+  const allBlogs = list("blog");
   const allClients = list("clients");
   const tasks = inMarket(list("tasks"), market);
   const activities = listActivities();
@@ -92,8 +107,21 @@ export default function Dashboard() {
     [allEnq, market]
   );
   const subs = inMarket(allSubs, market);
+  const marketVisits = useMemo(
+    () => visitRows.filter((v) => !v.market || v.market === market),
+    [visitRows, market]
+  );
+  const publishedBlogs = useMemo(
+    () =>
+      inMarket(allBlogs, market).filter(
+        (b) => b.status !== "Draft" && b.active !== false
+      ),
+    [allBlogs, market]
+  );
   const newEnq = enq.filter((e) => e.status === "New");
-  const visitsToday = inMarket(allVisits, market).filter((v) => v.status === "Scheduled" && isToday(v.date)).length;
+  const visitsToday = marketVisits.filter(
+    (v) => v.visitStatus !== "Cancelled" && isToday(v.visitDate)
+  ).length;
 
   const marketStats = (m: Market) => ({
     properties: countBy(allProps, m),
@@ -101,7 +129,7 @@ export default function Dashboard() {
     enquiries: countBy(allEnq, m),
     newEnquiries: allEnq.filter((r) => (r.city ?? r.market) === m && r.status === "New").length,
     subscribers: countBy(allSubs, m),
-    visits: countBy(allVisits, m),
+    visits: visitRows.filter((v) => v.market === m).length,
     clients: countBy(allClients, m),
   });
   const pune = marketStats("Pune");
@@ -133,11 +161,14 @@ export default function Dashboard() {
     return [...map.entries()].map(([name, count]) => ({ name, count }));
   }, [enq]);
 
-  const upcomingVisits = inMarket(allVisits, market)
-    .filter((v) => v.status === "Scheduled" && String(v.date) >= new Date().toISOString().slice(0, 10))
-    .slice()
-    .sort((a, b) => String(a.date).localeCompare(String(b.date)))
-    .slice(0, 4);
+  const upcomingVisits = useMemo(() => {
+    const todayStr = new Date().toISOString().slice(0, 10);
+    return marketVisits
+      .filter((v) => v.visitStatus !== "Cancelled" && (!v.visitDate || v.visitDate >= todayStr))
+      .slice()
+      .sort((a, b) => String(a.visitDate || "").localeCompare(String(b.visitDate || "")))
+      .slice(0, 4);
+  }, [marketVisits]);
 
   // ---- Session & greeting ----------------------------------------------
   const s = session();
@@ -145,17 +176,20 @@ export default function Dashboard() {
   const hour = new Date().getHours();
   const greet = hour < 12 ? "Good Morning" : hour < 17 ? "Good Afternoon" : "Good Evening";
 
+  // Hero image changes with the selected market tab
+  const heroImage = market === "Dubai" ? dubaiheroimage : puneheroimage;
+
   // ---- Personal task list (persisted in MongoDB) ----------------------
   const [taskText, setTaskText] = useState("");
   const addTask = async (e: FormEvent) => {
     e.preventDefault();
     if (!taskText.trim()) return;
-    await cmsCreate("tasks", { city: market, title: taskText.trim(), done: false, due: "" }).catch(() => {});
+    await cmsCreate("tasks", { city: market, title: taskText.trim(), done: false, due: "" }).catch(() => { });
     setTaskText("");
     refresh();
   };
   const toggleTask = async (t: Row) => {
-    await cmsUpdate("tasks", t.id, { done: !t.done }).catch(() => {});
+    await cmsUpdate("tasks", t.id, { done: !t.done }).catch(() => { });
     refresh();
   };
 
@@ -214,7 +248,7 @@ export default function Dashboard() {
           <div className="relative z-10 flex flex-col justify-center p-5 sm:p-6 lg:col-span-8 bg-gradient-to-r from-white via-white/95 to-transparent dark:from-slate-900 dark:via-slate-900/95">
             <p className="text-xs sm:text-sm font-semibold tracking-wide text-slate-600 dark:text-slate-300">{greet},</p>
             <h1 className="mt-0.5 flex items-center gap-2 text-2xl sm:text-3xl font-extrabold tracking-tight text-ink dark:text-gold-light font-sans">
-              <span>{firstName}!</span>
+              <span>{market}!</span>
               <span className="inline-block text-xl sm:text-2xl animate-bounce">👋</span>
             </h1>
             <p className="mt-1.5 text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed max-w-xl">
@@ -234,7 +268,7 @@ export default function Dashboard() {
             </div>
           </div>
           <div className="relative lg:col-span-4 hidden lg:block overflow-hidden">
-            <img src="/hero-fallback.jpg" alt="Aurelia portfolio" className="absolute inset-0 h-full w-full object-cover object-center transition-transform duration-700 hover:scale-105" />
+            <img key={market} src={heroImage} alt={`Aurelia portfolio ${market}`} className="absolute inset-0 h-full w-full object-cover object-center transition-transform duration-700 hover:scale-105" />
             <div className="absolute inset-0 bg-gradient-to-r from-white via-white/20 to-transparent dark:from-slate-900 dark:via-slate-900/20" />
             <div className="absolute bottom-2.5 right-3 rounded-lg bg-black/60 px-2.5 py-0.5 text-[10px] font-semibold text-gold-light backdrop-blur-md">
               Aurelia Signature Portfolio · {market}
@@ -244,12 +278,13 @@ export default function Dashboard() {
       </div>
 
       {/* 2. Core metrics */}
-      <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
+      <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6">
         {metric("/properties", "Total Properties", props.length, <Home size={22} />, "bg-gradient-to-br from-ink to-ink-2 text-gold-light")}
         {metric("/projects", "Total Projects", projects.length, <Building2 size={22} />, "bg-gradient-to-br from-gold to-gold-dark text-white")}
+        {metric("/customers", "Total Customers", totalCustomers, <UserCheck size={22} />, "bg-gradient-to-br from-leaf to-leaf/70 text-white")}
         {metric("/enquiries", "Total Enquiries", enq.length, <Inbox size={22} />, "bg-gradient-to-br from-lagoon to-lagoon/70 text-white")}
-        {metric("/enquiries", "New Enquiries", newEnq.length, <TrendingUp size={22} />, "bg-gradient-to-br from-coral to-coral/70 text-white")}
-        {metric("/subscribers", "Total Subscribers", subs.length, <Mail size={22} />, "bg-gradient-to-br from-leaf to-leaf/70 text-white")}
+        {metric("/site-visits", "Site Visit Requests", marketVisits.length, <CalendarCheck size={22} />, "bg-gradient-to-br from-coral to-coral/70 text-white")}
+        {metric("/blog", "Published Blogs", publishedBlogs.length, <Newspaper size={22} />, "bg-gradient-to-br from-ink-2 to-ink text-gold-light")}
       </div>
 
       {/* 3. India / Dubai market statistics */}
@@ -441,19 +476,26 @@ export default function Dashboard() {
           ) : (
             <div className="mt-3 space-y-2.5">
               {upcomingVisits.map((v) => (
-                <div key={v.id} className="rounded-2xl border border-slate-100 bg-slate-50/50 p-3.5 transition-all duration-300 hover:-translate-y-0.5 hover:border-gold/40 hover:shadow-md dark:border-slate-800/80 dark:bg-slate-800/40">
+                <Link
+                  key={v.id}
+                  to={`/site-visits?open=${encodeURIComponent(v.id)}`}
+                  className="block rounded-2xl border border-slate-100 bg-slate-50/50 p-3.5 transition-all duration-300 hover:-translate-y-0.5 hover:border-gold/40 hover:shadow-md dark:border-slate-800/80 dark:bg-slate-800/40"
+                >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <span className="inline-block rounded-md bg-ink/10 px-2 py-0.5 text-[11px] font-bold text-ink dark:bg-gold/20 dark:text-gold-light">{fmtDate(v.date)} · {v.time}</span>
-                      <h4 className="mt-1.5 truncate text-sm font-bold text-slate-800 dark:text-slate-100">{v.client}</h4>
-                      <p className="truncate text-xs text-slate-600 dark:text-slate-400">{v.property}</p>
+                      <span className="inline-block rounded-md bg-ink/10 px-2 py-0.5 text-[11px] font-bold text-ink dark:bg-gold/20 dark:text-gold-light">
+                        {v.visitDate ? fmtDate(v.visitDate) : "Date TBA"}{v.visitTime ? ` · ${v.visitTime}` : ""}
+                      </span>
+                      <h4 className="mt-1.5 truncate text-sm font-bold text-slate-800 dark:text-slate-100">{v.name || v.email}</h4>
+                      <p className="truncate text-xs text-slate-600 dark:text-slate-400">{v.propertyName || v.propertyOrProject}</p>
                     </div>
+                    <Badge tone={v.visitStatus === "Accepted" ? "green" : "gold"}>{v.visitStatus}</Badge>
                   </div>
                   <div className="mt-2.5 flex items-center justify-between border-t border-slate-100 pt-2 text-[11px] text-slate-500 dark:border-slate-800/60 dark:text-slate-400">
-                    <span>Advisor: <strong className="text-slate-700 dark:text-slate-200">{v.agent || "—"}</strong></span>
-                    <span>{v.phone}</span>
+                    <span>{v.visitMode || "In-person"}</span>
+                    <span>{v.phone || v.email}</span>
                   </div>
-                </div>
+                </Link>
               ))}
             </div>
           )}
@@ -467,9 +509,9 @@ export default function Dashboard() {
             {[
               { to: "/properties", label: "Add Property", Icon: Plus },
               { to: "/projects", label: "Add Project", Icon: Building2 },
-              { to: "/enquiries", label: "View Enquiries", Icon: Inbox },
-              { to: "/subscribers", label: "Subscribers", Icon: Mail },
-              { to: "/clients", label: "Leads", Icon: Users },
+              { to: "/customers", label: "Customers", Icon: UserCheck },
+              { to: "/enquiries", label: "Enquiries", Icon: Inbox },
+              { to: "/blog", label: "Blog & News", Icon: Newspaper },
               { to: "/media", label: "Media Library", Icon: Sparkles },
             ].map(({ to, label, Icon }) => (
               <Link key={label} to={to} className="group flex flex-col items-center justify-center rounded-2xl border border-transparent bg-slate-50 p-3 text-center text-xs font-semibold text-slate-700 transition-all duration-300 hover:-translate-y-0.5 hover:border-gold/40 hover:bg-gold/10 hover:text-gold-dark dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-gold/10 dark:hover:text-gold-light">
